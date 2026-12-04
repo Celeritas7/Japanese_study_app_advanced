@@ -1,6 +1,10 @@
 // JLPT Vocabulary Master - Main Application
 // Version 12.0
 
+import { installEditorHold, holdEditorAction } from './editor-hold.mjs';
+import { runVerifiedWrite, readPendingWrites, confirmsRows } from './verified-write.mjs';
+import { ownedKey } from './owned-local-state.mjs';
+import { createVerifiedTechnicalClient, observeVerifiedUser } from './technical-session.mjs';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, DEFAULT_SRS_INTERVALS } from './config.js';
 import { getMarking, sampleArray, shuffleArray, generatePronunciationMutations, showToast, escapeHtml } from './utils.js';
 import {
@@ -39,12 +43,19 @@ import * as bulkLinker from './handlers/bulk-linker.js';
 import * as reviewQueue from './handlers/review-queue.js';
 import { rmInit, rmComplete } from './rmSession.js?v=37';
 
-// Guest user ID for testing (matches your Google OAuth user ID)
-const GUEST_USER_ID = 'd469efb7-f9e1-4b49-8b14-75a42b4d22e0';
 
-class JLPTStudyApp {
+export class JLPTStudyApp {
   constructor() {
-    this.supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const verified = createVerifiedTechnicalClient(window.supabase.createClient, SUPABASE_URL, SUPABASE_ANON_KEY, { requireMutationLease: true });
+    this.supabase = verified.client;
+    this.technicalSession = verified.gate;
+    this.pendingOperations = new Map();
+    this.receiptStorage = null;
+    try {
+      this.receiptStorage = localStorage;
+      readPendingWrites(this.receiptStorage, this.pendingOperations);
+    } catch { /* Reads stay available; a new write must retain its receipt first. */ }
+    this.heldDrafts = new Map();
     window.sb = this.supabase;
 
     this.user = null;
@@ -178,34 +189,87 @@ class JLPTStudyApp {
 
   async init() {
     rmInit();   // capture ?rm_task= before any navigation strips it
+    installEditorHold(document, 'main');
     this.render();
-    const { data: { session } } = await this.supabase.auth.getSession();
-    if (session) this.user = session.user;
-
-    this.supabase.auth.onAuthStateChange((event, session) => {
-      // Skip INITIAL_SESSION to avoid double-load
-      if (event === 'INITIAL_SESSION') return;
-      this.user = session?.user || null;
+    this.identityObserver = observeVerifiedUser(this.technicalSession, user => {
+      if (!user) this._retainAndClearPrivatePresentation();
+      this.user = user;
       this.isGuestMode = false;
-      if (event === 'SIGNED_IN') this.loadAllData();
+      this.loading = false;
+      if (user) this.loadAllData().catch(() => {
+        this.syncing = false;
+        showToast('Online data unavailable. Sign in again or retry. Local work is retained.');
+        this.render();
+      });
       this.render();
     });
-
-    if (this.user) await this.loadAllData();
-    this.loading = false;
-    this.render();
+    await this.identityObserver.ready;
   }
 
-  // Guest mode - skip login and use hardcoded user ID
+  _retainAndClearPrivatePresentation() {
+    // Capture the actual form controls and live canvases before renderLogin
+    // replaces #app. Many old inputs do not update the app's draft properties.
+    if (this.user?.id) {
+      const formInputs = {};
+      for (const id of ['storyAlertCommentInput', 'wordAlertCommentInput',
+        'newSentenceTextInput', 'newSentenceMeaningInput', 'newSentenceSourceInput', 'newSentenceLevelInput',
+        'bulkSentenceInput', 'bulkSourceInput', 'bulkLevelInput', 'editHintInput', 'addWordKanjiInput',
+        'topicNameInput', 'topicDescInput', 'wordKanjiInput', 'wordHiraganaInput', 'wordMeaningInput', 'wordHintInput']) {
+        const input = document.getElementById(id);
+        if (input && typeof input.value === 'string') formInputs[id] = input.value;
+      }
+      const canvases = {};
+      for (const id of ['writingCanvas', 'srsWritingCanvas']) {
+        try { const ink = saveCanvasData(id); if (ink) canvases[id] = ink; }
+        catch { /* Preserve the last cached drawing if a canvas cannot be read. */ }
+      }
+      const snapshot = { ownerId: this.user.id, checkpointId: crypto.randomUUID(), formInputs, canvases,
+        canvasImageData: canvases.writingCanvas || canvases.srsWritingCanvas || this.canvasImageData,
+        storyAlertTarget: this.storyAlertTarget,
+        storyAlertComment: formInputs.storyAlertCommentInput ?? this.storyAlertComment,
+        wordAlertTarget: this.wordAlertTarget,
+        wordAlertComment: formInputs.wordAlertCommentInput ?? this.wordAlertComment,
+        newSentenceText: formInputs.newSentenceTextInput ?? this.newSentenceText,
+        newSentenceMeaning: formInputs.newSentenceMeaningInput ?? this.newSentenceMeaning,
+        newSentenceSource: formInputs.newSentenceSourceInput ?? this.newSentenceSource,
+        bulkSentenceInput: formInputs.bulkSentenceInput ?? this.bulkSentenceInput,
+        bulkSource: formInputs.bulkSourceInput ?? this.bulkSource,
+        bulkParsedResults: this.bulkParsedResults, selectedTopic: this.selectedTopic,
+        studyWord: this.studyWords?.[this.currentIndex], srsWord: this.srsWords?.[this.srsCurrentIndex] };
+      const earlier = this.heldDrafts.get(this.user.id) || [];
+      this.heldDrafts.set(this.user.id, [...earlier, snapshot]);
+    }
+    this._dismissWordSavePopup();
+    this._dismissGroupPreview();
+    for (const key of ['vocabulary', 'dailyActivity', 'storyGroups', 'stories', 'similarGroups',
+      'selfStudyTopics', 'selfStudyWords', 'kanjiWords', 'kanjiWordBooks', 'allUnifiedSentences',
+      'wordGroups', 'wordGroupMembers', 'studyWords', 'srsWords', 'srsAnswers', 'srsOptions']) this[key] = [];
+    this.markings = {}; this.markingTimestamps = {}; this.kanjiSentenceMap = {};
+    this.markingCategories = { ...DEFAULT_MARKING_CATEGORIES };
+    this.relationsStudiedGroups = new Set(); this.knownKanjiSet = new Set();
+    this._wordGroupLookup = {}; this._groupMemberCount = {};
+    for (const key of ['canvasImageData', 'storyOverlay', 'storyAlertTarget', 'wordAlertTarget',
+      'selectedTopic', 'selectedWordGroup', 'selectedStoryGroup', 'selectedSimilarGroup',
+      'selectedBook', 'selectedChapter', 'selectedCategory', 'selectedLevel', 'selectedWeekDay',
+      'relationsCategory', 'bulkParsedResults', 'srsSelectedAnswer']) this[key] = null;
+    for (const key of ['storyAlertComment', 'wordAlertComment', 'newSentenceText', 'newSentenceMeaning',
+      'bulkSentenceInput', 'bulkResultMessage', 'relationsSearch', 'storyFilter']) this[key] = '';
+    this.newSentenceSource = 'manual'; this.bulkSource = 'manual'; this.similarFilter = { search: '' };
+    this.showAddSentenceSheet = false; this.showAddTopicModal = false; this.showAddWordModal = false;
+    this.storyAlertSaving = false; this.wordAlertSaving = false; this.addSentenceSaving = false;
+    this.bulkSaving = false; this.srsShowResult = false; this._lastActivitySync = 0;
+    this.studyView = 'level'; this.kanjiView = 'books'; this.srsView = 'setup';
+    // Owner-bound snapshots stay in this tab for review; they are never shown to
+    // the next account or automatically uploaded/restored.
+  }
+
+  // Anonymous visitors cannot assume an existing account's identity.
   async enterGuestMode() {
-    this.isGuestMode = true;
-    this.user = { id: GUEST_USER_ID, email: 'guest@example.com' };
-    console.log('Entering guest mode with user ID:', GUEST_USER_ID);
-    await this.loadAllData();
-    this.render();
+    showToast('Sign in with your approved account to use online study data.');
   }
 
   async signInWithGoogle() {
+    this.technicalSession.resume();
     const { error } = await this.supabase.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: window.location.origin + window.location.pathname }
@@ -214,44 +278,50 @@ class JLPTStudyApp {
   }
 
   async signOut() {
-    if (this.isGuestMode) {
-      this.isGuestMode = false;
-      this.user = null;
-      this.markings = {};
-      this.render();
+    this.technicalSession.pause();
+    // Hide private presentation immediately, including while logout is pending.
+    this.user = null;
+    this.isGuestMode = false;
+    this.render();
+    const { error } = await this.supabase.auth.signOut();
+    if (error) {
+      showToast('Sign-out is not confirmed. Retry sign out before another account uses this page.');
       return;
     }
-    await this.supabase.auth.signOut();
-    this.user = null;
     this.currentTab = 'study';
     this.studyView = 'level';
     this.render();
   }
 
   async loadAllData() {
+    const lease = await this.technicalSession.begin();
+    if (this.user?.id !== lease.uid) { this.technicalSession.release(lease); return; }
+    const scoped = this.technicalSession.scope(lease);
     this.syncing = true;
     this.render();
 
     const userId = this.user?.id;
-    console.log('loadAllData: userId:', userId);
 
     const [markingsResult, markingCategories, storyGroups, stories, similarGroups, topics, words, kanjiWords, kanjiWordBooks, allSentences, wordGroups, wordGroupMembers, relationsStudiedRemote, dailyActivity] = await Promise.all([
-      loadMarkings(this.supabase, userId),
-      loadMarkingCategories(this.supabase, userId),
-      loadStoryGroups(this.supabase),
-      loadStories(this.supabase),
-      loadSimilarGroups(this.supabase),
-      loadSelfStudyTopics(this.supabase, userId),
-      loadSelfStudyWords(this.supabase, userId),
-      loadUnifiedWords(this.supabase),
-      loadUnifiedWordBooks(this.supabase),
-      loadAllUnifiedSentences(this.supabase),
-      loadWordGroups(this.supabase),
-      loadWordGroupMembers(this.supabase),
-      loadGroupStudyLog(this.supabase, userId),
-      fetchDailyActivity(this.supabase, userId)
+      loadMarkings(scoped, userId),
+      loadMarkingCategories(scoped, userId),
+      loadStoryGroups(scoped),
+      loadStories(scoped),
+      loadSimilarGroups(scoped),
+      loadSelfStudyTopics(scoped, userId),
+      loadSelfStudyWords(scoped, userId),
+      loadUnifiedWords(scoped),
+      loadUnifiedWordBooks(scoped),
+      loadAllUnifiedSentences(scoped),
+      loadWordGroups(scoped),
+      loadWordGroupMembers(scoped),
+      loadGroupStudyLog(scoped, userId),
+      fetchDailyActivity(scoped, userId)
     ]);
 
+    await this.technicalSession.assert(lease);
+    if (this.user?.id !== lease.uid) return;
+    this.technicalSession.release(lease);
     this.dailyActivity = dailyActivity || [];
 
     this.markings = markingsResult.markings || markingsResult;
@@ -268,34 +338,9 @@ class JLPTStudyApp {
     this.wordGroups = wordGroups;
     this.wordGroupMembers = wordGroupMembers;
 
-    // ===== PHASE 4: Group study log + one-time localStorage migration =====
-    // Pulls 'relationsStudied' set from localStorage to japanese_group_study_log,
-    // then clears the local key. Idempotent — safe across multiple tabs.
-    try {
-      const remoteSet = relationsStudiedRemote || new Set();
-      const localRaw = localStorage.getItem('relationsStudied');
-      if (localRaw) {
-        let localIds = [];
-        try {
-          const parsed = JSON.parse(localRaw);
-          if (Array.isArray(parsed)) {
-            localIds = parsed
-              .map(id => parseInt(id, 10))
-              .filter(id => !Number.isNaN(id));
-          }
-        } catch { /* malformed — drop it */ }
-        const diff = localIds.filter(id => !remoteSet.has(id));
-        if (diff.length > 0) {
-          await Promise.all(diff.map(id => setGroupStudied(this.supabase, userId, id, true)));
-          diff.forEach(id => remoteSet.add(id));
-        }
-        localStorage.removeItem('relationsStudied');
-      }
-      this.relationsStudiedGroups = remoteSet;
-    } catch (err) {
-      console.error('[Phase 4] Group study log migration failed:', err);
-      this.relationsStudiedGroups = new Set();
-    }
+    // Unowned legacy local progress cannot be assigned to whichever account
+    // signs in next. Preserve it for explicit owner review; never delete/replay it.
+    this.relationsStudiedGroups = relationsStudiedRemote || new Set();
 
     // ===== PERF: Pre-build lookup caches =====
     // Known kanji set — used by tappable sentence renderer
@@ -357,7 +402,7 @@ class JLPTStudyApp {
     }
     if (tab === 'study') {
       // Don't reset if there's an active study session
-      const hasSession = localStorage.getItem('study_session');
+      const hasSession = localStorage.getItem(ownedKey('study_session', this.user?.id));
       if (!hasSession || this.studyView !== 'flashcard') {
         this.studyView = 'level';
         this.selectedLevel = null;
@@ -503,54 +548,7 @@ class JLPTStudyApp {
   }
 
   async addWordToGroup(groupId, kanji) {
-    if (!kanji || !kanji.trim()) return;
-    kanji = kanji.trim();
-
-    // Find or skip if word exists in unified words
-    let wordEntry = this.kanjiWords.find(w => w.kanji === kanji);
-    let wordId;
-
-    if (wordEntry) {
-      wordId = wordEntry.id;
-    } else {
-      // Insert a minimal word entry into japanese_unified_words
-      try {
-        const { data, error } = await this.supabase
-          .from('japanese_unified_words')
-          .insert({ kanji: kanji, hiragana: '', meaning_en: '', hint: '', jlpt_level: '' })
-          .select();
-        if (error) { console.error('Insert word error:', error); alert('Failed to add word: ' + error.message); return; }
-        wordId = data[0].id;
-        // Add to local cache
-        const newWord = { ...data[0], meaning: '', level: '', raw: kanji, supporting_word_1: '', supporting_word_2: '', sentence_before: '', sentence_after: '' };
-        this.kanjiWords.push(newWord);
-        if (this.knownKanjiSet) this.knownKanjiSet.add(kanji);
-      } catch (e) { console.error(e); return; }
-    }
-
-    // Check if already a member
-    const existing = this.wordGroupMembers.find(m => m.group_id === groupId && m.word_id === wordId);
-    if (existing) { alert('This word is already in the group.'); return; }
-
-    // Get next sort_order
-    const existingMembers = this.wordGroupMembers.filter(m => m.group_id === groupId);
-    const nextSort = existingMembers.length > 0 ? Math.max(...existingMembers.map(m => m.sort_order || 0)) + 1 : 1;
-
-    try {
-      const { data, error } = await this.supabase
-        .from('japanese_word_group_members')
-        .insert({ group_id: groupId, word_id: wordId, sort_order: nextSort })
-        .select();
-      if (error) { console.error('Insert member error:', error); alert('Failed to link word: ' + error.message); return; }
-      // Add to local cache + update lookup
-      this.wordGroupMembers.push(data[0]);
-      if (this._wordGroupLookup) {
-        if (!this._wordGroupLookup[wordId]) this._wordGroupLookup[wordId] = [];
-        if (!this._wordGroupLookup[wordId].includes(groupId)) this._wordGroupLookup[wordId].push(groupId);
-      }
-      if (this._groupMemberCount) this._groupMemberCount[groupId] = (this._groupMemberCount[groupId] || 0) + 1;
-      this.render();
-    } catch (e) { console.error(e); }
+    return holdEditorAction(showToast);
   }
 
   setRelationsFilter(filter) {
@@ -661,6 +659,12 @@ class JLPTStudyApp {
   }
 
   async startKanjiStudy(allInBook = false) {
+    const ownerId = this.user?.id;
+    let lease;
+    try {
+      lease = await this.technicalSession.begin();
+      if (lease.uid !== ownerId || this.user?.id !== ownerId) return;
+      const scoped = this.technicalSession.scope(lease);
     // Determine which word IDs to study
     let bookEntries;
     if (allInBook) {
@@ -683,8 +687,8 @@ class JLPTStudyApp {
     this.studyWordLimit = parseInt(document.getElementById('kanjiWordLimitInput')?.value) || 0;
 
     // Load sentences for context AND for the sentence panel
-    try {
-      const sentenceMap = await loadSentencesForWords(this.supabase, wordIds);
+      const sentenceMap = await loadSentencesForWords(scoped, wordIds);
+      await this.technicalSession.assert(lease);
 
       // Store raw sentence map for the sentence panel (with link_id for rating)
       this.kanjiSentenceMap = sentenceMap;
@@ -709,10 +713,7 @@ class JLPTStudyApp {
         }
         return w;
       });
-    } catch (err) {
-      console.warn('Sentences load skipped:', err);
-      this.kanjiSentenceMap = {};
-    }
+
 
     // Apply word limit then shuffle
     let shuffled = shuffleArray([...words]);
@@ -726,6 +727,8 @@ class JLPTStudyApp {
     this.sentencePanelExpanded = false;
     this.kanjiView = 'flashcard';
     this.render();
+    } catch (error) { showToast("Study data is unavailable; recheck access before continuing.", "error"); }
+    finally { if (lease) this.technicalSession.release(lease); }
   }
 
   toggleSentencePanel() {
@@ -753,48 +756,11 @@ class JLPTStudyApp {
   }
 
   async rateSentence(linkId, newRating) {
-    const result = await updateSentenceRating(this.supabase, linkId, newRating);
-    if (result.success) {
-      // Update local sentence map
-      for (const wordId of Object.keys(this.kanjiSentenceMap)) {
-        const arr = this.kanjiSentenceMap[wordId];
-        const item = arr.find(s => s.link_id === linkId);
-        if (item) {
-          item.rating = result.rating;
-          // Re-sort so highest rated is first (used for context display)
-          arr.sort((a, b) => (b.rating || 0) - (a.rating || 0));
-          break;
-        }
-      }
-      // Full re-render so flashcard context updates too
-      this.render();
-      showToast(result.rating ? `Rated ★${result.rating}` : 'Rating cleared', 'success');
-    } else {
-      showToast('Rating failed', 'error');
-    }
+    return holdEditorAction(showToast);
   }
 
   async linkSentence(wordId, sentenceId) {
-    const userId = this.user?.id || null;
-    const result = await linkSentenceToWord(this.supabase, wordId, sentenceId, userId);
-    if (result.success) {
-      // Add to local sentence map
-      const sentence = this.allUnifiedSentences.find(s => s.id === sentenceId);
-      if (sentence) {
-        if (!this.kanjiSentenceMap[wordId]) this.kanjiSentenceMap[wordId] = [];
-        this.kanjiSentenceMap[wordId].push({
-          ...sentence,
-          link_id: result.link.id,
-          sentence_id: sentenceId,
-          rating: null,
-        });
-      }
-      // Full re-render so flashcard context updates too
-      this.render();
-      showToast('Sentence linked!', 'success');
-    } else {
-      showToast('Link failed: ' + result.error, 'error');
-    }
+    return holdEditorAction(showToast);
   }
 
   attachSentencePanelListeners() {
@@ -921,52 +887,21 @@ class JLPTStudyApp {
   }
 
   async saveUnknownWord(kanji) {
-    if (!kanji) return;
-
-    const result = await insertUnknownWord(this.supabase, kanji);
-
-    if (result.success) {
-      // Add to local kanjiWords cache so it immediately shows as "saved"
-      const newWord = {
-        ...result.word,
-        meaning: '',
-        level: '',
-        raw: kanji,
-        supporting_word_1: '',
-        supporting_word_2: '',
-        sentence_before: '',
-        sentence_after: '',
-      };
-      this.kanjiWords.push(newWord);
-      if (this.knownKanjiSet) this.knownKanjiSet.add(kanji);
-
-      // Surgically refresh sentence panel to update tap-word styles
-      const container = document.getElementById('flashcardExtraContent');
-      if (container) {
-        container.innerHTML = renderSentencePanel(this);
-        this.attachSentencePanelListeners();
-      }
-
-      showToast(`「${kanji}」saved — add reading/meaning in Data Manager`, 'success');
-    } else if (result.reason === 'exists') {
-      showToast(`「${kanji}」already in database`, 'warn');
-    } else {
-      showToast('Save failed: ' + (result.error || 'Unknown error'), 'error');
-    }
+    return holdEditorAction(showToast);
   }
 
   // ===== ADD SENTENCE BOTTOM SHEET =====
 
   openAddSentenceSheet() { return addSentence.open(this); }
   closeAddSentenceSheet() { return addSentence.close(this); }
-  async submitNewSentence() { return addSentence.submit(this); }
+  async submitNewSentence() { return holdEditorAction(showToast); }
 
   // ===== BULK SENTENCE LINKER =====
 
   openBulkLinker() { return bulkLinker.open(this); }
   parseBulkSentences() { return bulkLinker.parse(this); }
-  async bulkLinkSingle(wordId, sentenceIdx) { return bulkLinker.linkSingle(this, wordId, sentenceIdx); }
-  async bulkSaveAndLinkAll() { return bulkLinker.saveAndLinkAll(this); }
+  async bulkLinkSingle(wordId, sentenceIdx) { return holdEditorAction(showToast); }
+  async bulkSaveAndLinkAll() { return holdEditorAction(showToast); }
 
   // ===== REVIEW QUEUE =====
 
@@ -975,9 +910,9 @@ class JLPTStudyApp {
   setReviewSourceFilter(source) { return reviewQueue.setSourceFilter(this, source); }
   reviewPrevPage() { return reviewQueue.prevPage(this); }
   reviewNextPage() { return reviewQueue.nextPage(this); }
-  async verifySentence(sentenceId, status = 'verified') { return reviewQueue.verifySentence(this, sentenceId, status); }
-  async addTagToSentence(sentenceId) { return reviewQueue.addTag(this, sentenceId); }
-  async removeTagFromSentence(sentenceId, tag) { return reviewQueue.removeTag(this, sentenceId, tag); }
+  async verifySentence(sentenceId, status = 'verified') { return holdEditorAction(showToast); }
+  async addTagToSentence(sentenceId) { return holdEditorAction(showToast); }
+  async removeTagFromSentence(sentenceId, tag) { return holdEditorAction(showToast); }
 
   setTestType(type) {
     this.selectedTestType = type;
@@ -987,36 +922,46 @@ class JLPTStudyApp {
   }
 
   async updateHint(kanji, newHint) {
-    // Update in unified words DB
-    const word = this.kanjiWords.find(w => w.kanji === kanji || w.raw === kanji);
-    if (!word) { showToast('Word not found in DB', 'error'); return; }
+    return holdEditorAction(showToast);
+  }
 
-    const { error } = await this.supabase.from('japanese_unified_words').update({ hint: newHint }).eq('id', word.id);
-    if (error) { showToast('Hint save failed: ' + error.message, 'error'); return; }
-
-    // Update local caches
-    word.hint = newHint;
-    // Also update in active study/SRS words
-    [...(this.studyWords || []), ...(this.srsWords || [])].forEach(w => {
-      if ((w.kanji === kanji || w.raw === kanji) && w.id === word.id) w.hint = newHint;
-    });
-    showToast(newHint ? '💡 Hint saved' : 'Hint cleared');
-    this.render();
+  async _write(target, payload, send, commit, confirm) {
+    const ownerId = this.user?.id;
+    try {
+      return await runVerifiedWrite({ gate: this.technicalSession, ownerId,
+        pending: this.pendingOperations, storage: this.receiptStorage, target, payload, send, commit, confirm });
+    } catch {
+      showToast('Save is not confirmed. Keep this tab open and check the retained edit before trying again.', 'error');
+      return null;
+    }
   }
 
   async updateMarking(kanji, newMarking) {
-    const oldMarking = this.markings[kanji] || 0;
-    this.markings[kanji] = newMarking;
-    this.markingTimestamps[kanji] = new Date().toISOString();
-    this.render();
+    const when = new Date().toISOString();
+    return this._write('marking:' + kanji, { kanji, marking: newMarking, marked_at: when },
+      (scoped, uid) => newMarking === 0
+        ? scoped.from('japanese_user_markings').delete().eq('user_id', uid).eq('kanji', kanji).select()
+        : scoped.from('japanese_user_markings').upsert({ user_id: uid, kanji,
+            marking: newMarking, marked_at: when, updated_at: when }, { onConflict: 'user_id,kanji' }).select(),
+      () => { this.markings[kanji] = newMarking; this.markingTimestamps[kanji] = when; this.render(); },
+      (data, uid) => newMarking === 0
+        ? confirmsRows(data, { user_id: uid, kanji })
+        : confirmsRows(data, { user_id: uid, kanji, marking: newMarking }) &&
+          Date.parse(data[0].marked_at) === Date.parse(when));
+  }
 
-    if (!this.user) { showToast('Not logged in — marking not saved!', 'error'); return; }
-    const success = await updateMarkingInDB(this.supabase, this.user.id, kanji, newMarking);
-    if (!success) {
-      showToast('Save failed!', 'error');
-      this.markings[kanji] = oldMarking;
-      this.render();
-    }
+  async toggleGroupStudied(groupId, studied) {
+    const id = Number.parseInt(groupId, 10);
+    if (!Number.isSafeInteger(id)) return;
+    const when = new Date().toISOString();
+    return this._write('group-study:' + id, { groupId: id, studied, studied_at: studied ? when : null },
+      (scoped, uid) => studied
+        ? scoped.from('japanese_group_study_log').upsert({ user_id: uid, group_id: id,
+            studied_at: when }, { onConflict: 'user_id,group_id' }).select()
+        : scoped.from('japanese_group_study_log').delete().eq('user_id', uid).eq('group_id', id).select(),
+      () => { if (studied) this.relationsStudiedGroups.add(id); else this.relationsStudiedGroups.delete(id); this.render(); },
+      (data, uid) => confirmsRows(data, { user_id: uid, group_id: id }) &&
+        (!studied || Date.parse(data[0].studied_at) === Date.parse(when)));
   }
 
   // Check if a word is due for review based on its marking interval
@@ -1066,8 +1011,13 @@ class JLPTStudyApp {
 
     if (unifiedIds.length === 0) return;
 
+    const ownerId = this.user?.id;
+    let lease;
     try {
-      const sentenceMap = await loadSentencesForWords(this.supabase, unifiedIds);
+      lease = await this.technicalSession.begin();
+      if (lease.uid !== ownerId || this.user?.id !== ownerId) return;
+      const sentenceMap = await loadSentencesForWords(this.technicalSession.scope(lease), unifiedIds);
+      await this.technicalSession.assert(lease);
       // Merge into kanjiSentenceMap (don't overwrite existing entries)
       for (const [wid, sentences] of Object.entries(sentenceMap)) {
         this.kanjiSentenceMap[wid] = sentences;
@@ -1099,7 +1049,7 @@ class JLPTStudyApp {
       this.render();
     } catch (err) {
       console.warn('Sentence loading skipped:', err);
-    }
+    } finally { if (lease) this.technicalSession.release(lease); }
   }
 
   startStudy(weekDay = null) {
@@ -1553,13 +1503,13 @@ class JLPTStudyApp {
         selectionMode: this.srsConfig.selectionMode,
         savedAt: new Date().toISOString(),
       };
-      localStorage.setItem('srs_session', JSON.stringify(session));
+      localStorage.setItem(ownedKey('srs_session', this.user?.id), JSON.stringify(session));
     } catch(e) { console.warn('_saveSRSSession:', e); }
   }
 
   _restoreSRSSession() {
     try {
-      const raw = localStorage.getItem('srs_session');
+      const raw = localStorage.getItem(ownedKey('srs_session', this.user?.id));
       if (!raw) return false;
       const session = JSON.parse(raw);
       // Only restore if saved today and has words
@@ -1569,6 +1519,7 @@ class JLPTStudyApp {
       // Restore active test or completed results
       if (session.view !== 'test' && session.view !== 'results') { this._clearSRSSession(); return false; }
 
+      this.canvasImageData = null;
       this.srsWords = session.words;
       this.srsCurrentIndex = session.currentIndex || 0;
       this.srsAnswers = session.answers || [];
@@ -1586,7 +1537,7 @@ class JLPTStudyApp {
   }
 
   _clearSRSSession() {
-    try { localStorage.removeItem('srs_session'); } catch(e) {}
+    try { localStorage.removeItem(ownedKey('srs_session', this.user?.id)); } catch(e) {}
   }
 
   // ===== STUDY SESSION PERSISTENCE =====
@@ -1605,13 +1556,13 @@ class JLPTStudyApp {
         selectedLevel: this.selectedLevel,
         savedAt: new Date().toISOString(),
       };
-      localStorage.setItem('study_session', JSON.stringify(session));
+      localStorage.setItem(ownedKey('study_session', this.user?.id), JSON.stringify(session));
     } catch(e) { console.warn('_saveStudySession:', e); }
   }
 
   _restoreStudySession() {
     try {
-      const raw = localStorage.getItem('study_session');
+      const raw = localStorage.getItem(ownedKey('study_session', this.user?.id));
       if (!raw) return false;
       const session = JSON.parse(raw);
       const savedDate = session.savedAt?.slice(0, 10);
@@ -1643,7 +1594,7 @@ class JLPTStudyApp {
   }
 
   _clearStudySession() {
-    try { localStorage.removeItem('study_session'); } catch(e) {}
+    try { localStorage.removeItem(ownedKey('study_session', this.user?.id)); } catch(e) {}
   }
 
   // ===== DAILY PRACTICE HISTORY =====
@@ -1655,7 +1606,7 @@ class JLPTStudyApp {
          + '-' + String(d.getDate()).padStart(2, '0');
   }
   _todayKey() {
-    return 'practice_' + this._localDateKey();
+    return ownedKey('practice_' + this._localDateKey(), this.user?.id);
   }
 
   // Best-effort mirror of today's localStorage practice row to Supabase, which
@@ -1666,7 +1617,13 @@ class JLPTStudyApp {
     if (!this.user?.id) return;
     const words = Object.keys(todayData.words || {}).length;
     const sessions = (todayData.sessions || []).length + (todayData.studySessions || []).length;
-    upsertDailyActivity(this.supabase, this.user.id, this._localDateKey(), words, sessions);
+    const payload = { activity_date: this._localDateKey(), words_practiced: words,
+      sessions, updated_at: new Date().toISOString() };
+    return this._write('activity:' + payload.activity_date, payload,
+      (scoped, uid) => scoped.from('japanese_daily_activity').upsert({ user_id: uid, ...payload },
+        { onConflict: 'user_id,activity_date' }).select(), undefined,
+      (data, uid) => confirmsRows(data, { user_id: uid, activity_date: payload.activity_date,
+        words_practiced: payload.words_practiced, sessions: payload.sessions }));
   }
 
   _saveTodayPractice(words) {
@@ -1777,41 +1734,32 @@ class JLPTStudyApp {
   }
 
   _cleanOldPracticeData() {
-    // Remove practice data older than today
-    try {
-      const todayKey = this._todayKey();
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith('practice_') && k !== todayKey) {
-          localStorage.removeItem(k);
-        }
-      }
-    } catch { }
+    // Retain earlier and unowned practice records. Cleanup is not an ownership
+    // decision, and must not erase another account's pending local history.
   }
 
   async submitNewTopic() {
     const name = document.getElementById('topicNameInput')?.value?.trim();
     if (!name) { alert('Please enter a topic name'); return; }
-
-    const data = await addTopic(this.supabase, this.user.id, { name, icon: '📚', color: 'blue', description: document.getElementById('topicDescInput')?.value || '' });
-    if (data) { this.selfStudyTopics.push(data); this.showAddTopicModal = false; this.render(); }
-    else alert('Failed to add topic');
+    const payload = { topic_name: name, topic_icon: '📚', topic_color: 'blue',
+      description: document.getElementById('topicDescInput')?.value || '' };
+    return this._write('topic:' + name, payload,
+      (scoped, uid) => scoped.from('japanese_self_study_topics').insert({ user_id: uid, ...payload }).select().single(),
+      ({ data }) => { this.selfStudyTopics.push(data); this.showAddTopicModal = false; this.render(); },
+      (data, uid) => confirmsRows(data, { user_id: uid, ...payload }, { single: true, requireId: true }));
   }
 
   async submitNewWord() {
     const kanji = document.getElementById('wordKanjiInput')?.value?.trim();
     if (!kanji || !this.selectedTopic) { alert('Please enter the word'); return; }
-
-    const wordData = {
-      kanji,
-      hiragana: document.getElementById('wordHiraganaInput')?.value || '',
-      meaning: document.getElementById('wordMeaningInput')?.value || '',
-      hint: document.getElementById('wordHintInput')?.value || ''
-    };
-
-    const data = await addSelfStudyWord(this.supabase, this.user.id, this.selectedTopic.id, wordData);
-    if (data) { this.selfStudyWords.push(data); this.showAddWordModal = false; this.render(); }
-    else alert('Failed to add word');
+    const payload = { topic_id: this.selectedTopic.id, kanji,
+      hiragana: document.getElementById('wordHiraganaInput')?.value || null,
+      meaning_en: document.getElementById('wordMeaningInput')?.value || null,
+      hint: document.getElementById('wordHintInput')?.value || null, source: null, notes: null };
+    return this._write('self-word:' + payload.topic_id + ':' + kanji, payload,
+      (scoped, uid) => scoped.from('japanese_self_study_words').insert({ user_id: uid, ...payload }).select().single(),
+      ({ data }) => { this.selfStudyWords.push(data); this.showAddWordModal = false; this.render(); },
+      (data, uid) => confirmsRows(data, { user_id: uid, ...payload }, { single: true, requireId: true }));
   }
 
   // ===== STORY OVERLAY =====
@@ -1827,10 +1775,10 @@ class JLPTStudyApp {
   // ===== STORY ALERT =====
   openStoryAlert(kanji, groupKanji, source) { return storyAlert.open(this, kanji, groupKanji, source); }
   closeStoryAlert() { return storyAlert.close(this); }
-  async submitStoryAlert() { return storyAlert.submit(this); }
+  async submitStoryAlert() { return holdEditorAction(showToast); }
 
   // ===== REQUEST MISSING STORY =====
-  async requestMissingStory(kanji) { return storyAlert.requestMissing(this, kanji); }
+  async requestMissingStory(kanji) { return holdEditorAction(showToast); }
 
   // ===== INLINE GROUP PREVIEW (from flashcard badges) =====
   _dismissGroupPreview() {
@@ -1900,7 +1848,7 @@ class JLPTStudyApp {
   // ===== WORD ALERT =====
   openWordAlert(word, source = 'flashcard') { return wordAlert.open(this, word, source); }
   closeWordAlert() { return wordAlert.close(this); }
-  async submitWordAlert() { return wordAlert.submit(this); }
+  async submitWordAlert() { return holdEditorAction(showToast); }
 
   // ===== HELPERS =====
   getMarkingStats() {
@@ -1964,6 +1912,7 @@ class JLPTStudyApp {
     const isHome = this.currentTab === 'home';
     app.innerHTML = `
       ${hideChrome ? '' : (isHome ? renderHomeHeader(this) : renderHeader(this))}
+      ${[...this.pendingOperations.values()].some(item => item.ownerId === this.user.id) ? '<p role="status" class="px-4 py-2 text-amber-200">Pending edits need review. Keep this tab open and check saved data before trying again.</p>' : ''}
       <main class="flex-1 flex flex-col overflow-hidden">${content}</main>
       ${hideChrome ? '' : renderBottomNav(this)}
       ${renderMoreSheet(this)}
@@ -2128,4 +2077,4 @@ class JLPTStudyApp {
   }
 }
 
-window.app = new JLPTStudyApp();
+if (typeof window !== 'undefined' && typeof document !== 'undefined') window.app = new JLPTStudyApp();

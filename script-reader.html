@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Script Reader — JLPT Vocabulary Master</title>
   <meta name="theme-color" content="#0a0a0f">
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;600;700&family=M+PLUS+Rounded+1c:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
   <style>
     :root{--bg-deep:#07070d;--bg-surface:#0f1019;--bg-card:#161822;--bg-elevated:#1e2030;--border-dim:#252839;--border-glow:#3d4166;--text-primary:#e8e9f0;--text-secondary:#8b8fa8;--text-muted:#555873;--accent-cyan:#00d4ff;--accent-pink:#ff3b8b;--accent-amber:#ffb03a;--accent-green:#00e88f;--accent-purple:#b07dff;--word-known:#00e88f;--word-unknown:#ff3b8b;--word-saved:#b07dff}
@@ -91,10 +91,13 @@
 </head>
 <body>
 <div id="app"></div>
-<script>
+<script type="module">
 const SUPABASE_URL='https://ulgrfumbwjovbjzjiems.supabase.co';
 const SUPABASE_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVsZ3JmdW1id2pvdmJqemppZW1zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjczNzIyNjcsImV4cCI6MjA4Mjk0ODI2N30.ix5Vh4Y3GXNbQbzVtTD_WSko0L3cr5q_eCnTuDEMh7M';
-const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+import { installEditorHold } from './js/editor-hold.mjs';
+import { createVerifiedTechnicalClient, observeVerifiedUser } from './js/technical-session.mjs';
+const { client: sb, gate: technicalSession } = createVerifiedTechnicalClient(window.supabase.createClient, SUPABASE_URL, SUPABASE_ANON_KEY, { requireMutationLease: true });
+installEditorHold(document, 'script');
 const segmenter=(typeof Intl!=='undefined'&&Intl.Segmenter)?new Intl.Segmenter('ja',{granularity:'word'}):null;
 const FOLDER_ICONS={interview:'\uD83C\uDFA4',visa:'\uD83C\uDFE3',business:'\uD83D\uDCBC',email:'\u2709\uFE0F',presentation:'\uD83D\uDCCA',daily:'\uD83C\uDFE0',general:'\uD83D\uDCDD'};
 const FOLDER_COLORS={interview:'rgba(255,176,58,.15)',visa:'rgba(0,212,255,.15)',business:'rgba(99,102,241,.15)',email:'rgba(16,185,129,.15)',presentation:'rgba(244,63,94,.15)',daily:'rgba(176,125,255,.15)',general:'rgba(139,143,168,.15)'};
@@ -134,11 +137,13 @@ function parseBulkSections(text){
 // DATA
 // Fast load: just scripts + script_words (small tables)
 async function loadAll(){
+  const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);
   state.loading=true;state.loadDebug='loadAll:start';render();
   try{
     state.loadDebug='loadAll:scripts';render();
-    const{data:scripts,error:scriptErr}=await sb.from('japanese_scripts').select('*').eq('user_id',state.user.id).order('updated_at',{ascending:false});
+    const{data:scripts,error:scriptErr}=await scoped.from('japanese_scripts').select('*').eq('user_id',state.user.id).order('updated_at',{ascending:false});
     if(scriptErr){console.error('Scripts load:',scriptErr);state.loadDebug='loadAll:scripts-err:'+scriptErr.message;toast('Scripts load failed','error');state.scripts=[];state.scriptWords=[];state.loading=false;render();return}
+    await technicalSession.assert(lease);
     state.scripts=scripts||[];
     state.loadDebug='loadAll:scripts-ok:'+state.scripts.length;render();
     
@@ -149,13 +154,15 @@ async function loadAll(){
       const batch=500;
       for(let i=0;i<scriptIds.length;i+=batch){
         const ids=scriptIds.slice(i,i+batch);
-        const{data,error}=await sb.from('japanese_script_words').select('*').in('script_id',ids);
+        const{data,error}=await scoped.from('japanese_script_words').select('*').in('script_id',ids);
         if(error){console.error('Script words load:',error);continue}
         if(data)allSW=allSW.concat(data);
       }
+      await technicalSession.assert(lease);
       state.scriptWords=allSW;
     }else{state.scriptWords=[]}
   }catch(e){console.error('Load:',e);state.loadDebug='loadAll:catch:'+e.message;toast('Load failed - try refreshing','error')}
+  await technicalSession.assert(lease);technicalSession.release(lease);
   state.loading=false;state.loadDebug='done';render();
 }
 
@@ -163,19 +170,20 @@ async function loadAll(){
 let _wordsLoaded=false;
 async function ensureWordsLoaded(){
   if(_wordsLoaded)return;
-  try{
+  try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);
     const[words,markingsData]=await Promise.all([
-      loadPag('japanese_unified_words','id,kanji,hiragana,meaning_en,jlpt_level'),
-      loadPag('japanese_user_markings','kanji,marking'),
+      loadPag('japanese_unified_words','id,kanji,hiragana,meaning_en,jlpt_level',scoped),
+      loadPag('japanese_user_markings','kanji,marking',scoped),
     ]);
+    await technicalSession.assert(lease);technicalSession.release(lease);
     state.words=words;
     const m={};markingsData.forEach(r=>{m[r.kanji]=r.marking});state.markings=m;
     _wordsLoaded=true;
   }catch(e){console.error('Words load:',e)}
 }
-async function loadPag(table,select='*'){
+async function loadPag(table,select='*',scoped=sb){
   let all=[],page=0;
-  while(true){const{data,error}=await sb.from(table).select(select).order('id').range(page*1000,(page+1)*1000-1);if(error||!data?.length)break;all=all.concat(data);if(data.length<1000)break;page++}
+  while(true){const{data,error}=await scoped.from(table).select(select).order('id').range(page*1000,(page+1)*1000-1);if(error||!data?.length)break;all=all.concat(data);if(data.length<1000)break;page++}
   return all;
 }
 async function saveScript(title,category,content,question){
@@ -211,7 +219,7 @@ async function removeWordLink(sid,wid){
 // RENDER
 function render(){
   const app=document.getElementById('app');
-  if(!state.user){app.innerHTML=renderLogin();document.getElementById('loginBtn')?.addEventListener('click',async()=>{await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.href}})});return}
+  if(!state.user){app.innerHTML=renderLogin();document.getElementById('loginBtn')?.addEventListener('click',async()=>{technicalSession.resume();await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.href}})});return}
   if(state.loading){app.innerHTML=hdr()+'<div class="view"><div class="empty-state"><p>Loading...</p><p style="font-size:10px;color:var(--text-muted);margin-top:8px">v2 | '+state.loadDebug+'</p></div></div>';return}
   switch(state.view){
     case'folders':app.innerHTML=renderFolders();break;
@@ -312,7 +320,7 @@ function renderPopup(){
 
 // EVENTS
 function attachListeners(){
-  document.getElementById('signOutBtn')?.addEventListener('click',async()=>{await sb.auth.signOut();state.user=null;render()});
+  document.getElementById('signOutBtn')?.addEventListener('click',async()=>{technicalSession.pause();const{error}=await sb.auth.signOut();state.user=null;render();if(error)toast("Sign-out is not confirmed")});
   document.getElementById('backBtn')?.addEventListener('click',()=>{
     if(state.view==='edit'){state.view='read'}
     else if(state.view==='read'){state.view='folder';state.selectedScript=null}
@@ -412,27 +420,15 @@ function attachListeners(){
 
 // INIT
 async function init(){
-  state.loadDebug='init:getSession';render();
-  const{data:{session}}=await sb.auth.getSession();
-  if(session){state.user=session.user;state.loadDebug='init:hasUser:'+session.user.email;render();await loadAll()}
-  else{state.loading=false;state.loadDebug='init:noSession'}
-  render();
-  
-  sb.auth.onAuthStateChange(async(ev,session)=>{
-    state.user=session?.user||null;
-    if(ev==='SIGNED_IN'&&state.user){await loadAll()}
-    if(ev==='TOKEN_REFRESHED'&&state.user&&state.scripts.length===0){await loadAll()}
-    if(!state.user){state.loading=false}
+  state.loadDebug='Checking account';render();
+  const observer=observeVerifiedUser(technicalSession,user=>{
+    state.user=user;
+    if(!user){state.scripts=[];state.scriptWords=[];state.words=[];state.markings={};state.selectedScript=null;state.loading=false;_wordsLoaded=false}
+    else loadAll().catch(()=>{});
     render();
   });
-  
-  // Recover auth on page visibility change (returning from other tab/page)
-  document.addEventListener('visibilitychange',async()=>{
-    if(document.visibilityState==='visible'&&!state.user){
-      const{data:{session}}=await sb.auth.getSession();
-      if(session){state.user=session.user;await loadAll();render()}
-    }
-  });
+  await observer.ready;
+
 }
 init();
 </script>

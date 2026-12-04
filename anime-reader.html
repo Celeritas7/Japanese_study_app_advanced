@@ -6,7 +6,7 @@
   <title>アニメ Reading Mode — JLPT Vocabulary Master</title>
   <meta name="theme-color" content="#0a0a0f">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;600;700&family=M+PLUS+Rounded+1c:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -172,10 +172,13 @@
 </head>
 <body>
 <div id="app"></div>
-<script>
+<script type="module">
 const SUPABASE_URL='https://ulgrfumbwjovbjzjiems.supabase.co';
 const SUPABASE_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVsZ3JmdW1id2pvdmJqemppZW1zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjczNzIyNjcsImV4cCI6MjA4Mjk0ODI2N30.ix5Vh4Y3GXNbQbzVtTD_WSko0L3cr5q_eCnTuDEMh7M';
-const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+import { installEditorHold } from './js/editor-hold.mjs';
+import { createVerifiedTechnicalClient, observeVerifiedUser } from './js/technical-session.mjs';
+const { client: sb, gate: technicalSession } = createVerifiedTechnicalClient(window.supabase.createClient, SUPABASE_URL, SUPABASE_ANON_KEY, { requireMutationLease: true });
+installEditorHold(document, 'anime');
 const ADMIN_ID='d469efb7-f9e1-4b49-8b14-75a42b4d22e0'; // [NEW] same gate as render-home.js
 const segmenter=new Intl.Segmenter('ja',{granularity:'word'});
 const isKanji=c=>c>='\u4E00'&&c<='\u9FFF';
@@ -221,16 +224,13 @@ class AnimeReader{
   }
 
   async init(){
-    const{data:{session}}=await sb.auth.getSession();
-    if(session)this.user=session.user;
-    sb.auth.onAuthStateChange((ev,session)=>{
-      if(ev==='INITIAL_SESSION')return;
-      this.user=session?.user||null;
-      if(ev==='SIGNED_IN'){this.loadVocabulary();this.loadSavedAnimeWords();this.loadAnimeList()}
+    this.identityObserver=observeVerifiedUser(technicalSession,user=>{
+      this.user=user;
+      if(!user){this.vocabulary=[];this.vocabLookup={};this.savedAnimeWords={};this.animeList=[];this.episodeList=[];this.dialogueLines=[];this.allTokens=[];this.wordPopup=null;this.sceneTitles={};this.selected.clear();this.sheet=null;this.currentView='browse'}
+      else Promise.all([this.loadVocabulary(),this.loadSavedAnimeWords(),this.loadAnimeList()]).catch(()=>{});
       this.render();
     });
-    if(this.user)await Promise.all([this.loadVocabulary(),this.loadSavedAnimeWords(),this.loadAnimeList()]);
-    this.render();
+    await this.identityObserver.ready;
     // [NEW] bookmark: save position as you scroll (debounced)
     window.addEventListener('scroll',()=>{clearTimeout(this._bmTimer);this._bmTimer=setTimeout(()=>this._saveBookmark(),250)},{passive:true});
   }
@@ -238,16 +238,17 @@ class AnimeReader{
 
   // === DATA ===
   async loadVocabulary(){
-    try{let a=[],p=0;while(true){const{data,error}=await sb.from('japanese_vocabulary').select('id,kanji,hiragana,meaning_en,hint,level').range(p*1000,(p+1)*1000-1).order('id');if(error||!data?.length)break;a=a.concat(data);if(data.length<1000)break;p++}
-    this.vocabulary=a;this.vocabLookup={};for(const v of a){if(v.kanji)this.vocabLookup[v.kanji]=v;if(v.hiragana&&!this.vocabLookup[v.hiragana])this.vocabLookup[v.hiragana]=v}
+    try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);let a=[],p=0;while(true){const{data,error}=await scoped.from('japanese_vocabulary').select('id,kanji,hiragana,meaning_en,hint,level').range(p*1000,(p+1)*1000-1).order('id');if(error||!data?.length)break;a=a.concat(data);if(data.length<1000)break;p++}
+    await technicalSession.assert(lease);technicalSession.release(lease);this.vocabulary=a;this.vocabLookup={};for(const v of a){if(v.kanji)this.vocabLookup[v.kanji]=v;if(v.hiragana&&!this.vocabLookup[v.hiragana])this.vocabLookup[v.hiragana]=v}
     console.log(`Vocab: ${a.length}`)}catch(e){console.error(e)}
   }
   async loadSavedAnimeWords(){
-    if(!this.user)return;try{const{data}=await sb.from('japanese_anime_words').select('*').eq('user_id',this.user.id);this.savedAnimeWords={};for(const w of(data||[]))this.savedAnimeWords[w.base_form]=w}catch(e){console.error(e)}
+    if(!this.user)return;try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);const{data}=await scoped.from('japanese_anime_words').select('*').eq('user_id',this.user.id);await technicalSession.assert(lease);technicalSession.release(lease);this.savedAnimeWords={};for(const w of(data||[]))this.savedAnimeWords[w.base_form]=w}catch(e){console.error(e)}
   }
   async loadAnimeList(){
-    try{
-      const{data,error}=await sb.from('japanese_anime_subtitles').select('anime_name').limit(100);
+    try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);
+      const{data,error}=await scoped.from('japanese_anime_subtitles').select('anime_name').limit(100);
+    await technicalSession.assert(lease);technicalSession.release(lease);
       if(error){console.log('Subtitles table error:',error.message);this.animeList=[];return}
       if(!data||data.length===0){this.animeList=[];return}
       this.animeList=[...new Set(data.map(r=>r.anime_name))];
@@ -255,8 +256,9 @@ class AnimeReader{
   }
   async loadEpisodes(animeName){
     this.loading=true;this.render();
-    try{
-      const{data,error}=await sb.from('japanese_anime_subtitles').select('episode').eq('anime_name',animeName).eq('line_number',1).order('episode');
+    try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);
+      const{data,error}=await scoped.from('japanese_anime_subtitles').select('episode').eq('anime_name',animeName).eq('line_number',1).order('episode');
+    await technicalSession.assert(lease);technicalSession.release(lease);
       if(error){console.error(error);this.episodeList=[];}
       else{this.episodeList=(data||[]).map(r=>r.episode)}
     }catch(e){console.error(e);this.episodeList=[]}
@@ -264,7 +266,8 @@ class AnimeReader{
   }
   async loadEpisodeDialogue(animeName,episode){
     this.loading=true;this.render();
-    try{const{data}=await sb.from('japanese_anime_subtitles').select('*').eq('anime_name',animeName).eq('episode',episode).order('line_number');
+    try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);const{data}=await scoped.from('japanese_anime_subtitles').select('*').eq('anime_name',animeName).eq('episode',episode).order('line_number');
+    await technicalSession.assert(lease);technicalSession.release(lease);
     if(!data?.length){alert('No dialogue found');this.loading=false;this.render();return}
     // [CHANGED] keep id + line_number so corrections can write back
     const rawLines=data.map(r=>({id:r.id,ln:r.line_number,start:r.start_time,end:r.end_time,text:r.dialogue,speaker:r.speaker||'',tokens:r.tokens||null,flag:r.flag??null}));
@@ -280,7 +283,8 @@ class AnimeReader{
   // [NEW] custom scene titles (japanese_anime_scenes); table may not exist yet — fail soft
   async loadSceneTitles(animeName,episode){
     this.sceneTitles={};
-    try{const{data}=await sb.from('japanese_anime_scenes').select('start_line,title').eq('anime_name',animeName).eq('episode',episode);
+    try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);const{data}=await scoped.from('japanese_anime_scenes').select('start_line,title').eq('anime_name',animeName).eq('episode',episode);
+    await technicalSession.assert(lease);technicalSession.release(lease);
     for(const r of(data||[]))this.sceneTitles[r.start_line]=r.title}catch(e){}
   }
 
@@ -631,8 +635,8 @@ class AnimeReader{
   showWordPopup(t){if(!t||t.type==='punct')return;this.wordPopup=t;this._syncPopup()}
   closePopup(){this.wordPopup=null;this._syncPopup()}
   getStats(){const k=this.allTokens.filter(t=>t.type==='known').length,u=this.allTokens.filter(t=>t.type==='unknown').length,s=this.allTokens.filter(t=>t.type==='saved').length;return{known:k,unknown:u,saved:s,total:this.allTokens.length}}
-  async signIn(){await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})}
-  async signOut(){await sb.auth.signOut();this.user=null;this.render()}
+  async signIn(){technicalSession.resume();await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})}
+  async signOut(){technicalSession.pause();const{error}=await sb.auth.signOut();this.user=null;this.render();if(error)this.toast("Sign-out is not confirmed")}
 
   // === RENDER ===
   render(){

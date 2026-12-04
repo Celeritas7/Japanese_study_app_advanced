@@ -655,28 +655,10 @@ export function attachEventListeners(app) {
 
   // Mark / unmark group as studied (in group detail header)
   // Phase 4: persist to japanese_group_study_log via Supabase; localStorage no longer used.
-  document.getElementById('markGroupStudiedBtn')?.addEventListener('click', async () => {
+  document.getElementById('markGroupStudiedBtn')?.addEventListener('click', () => {
     const groupId = app.selectedWordGroup?.id;
-    if (groupId == null) return;
-    const userId = app.user?.id;
-    if (!userId) return;
-
-    if (!app.relationsStudiedGroups) app.relationsStudiedGroups = new Set();
-
-    const willBeStudied = !app.relationsStudiedGroups.has(groupId);
-    if (willBeStudied) {
-      app.relationsStudiedGroups.add(groupId);
-    } else {
-      app.relationsStudiedGroups.delete(groupId);
-    }
-
-    try {
-      await setGroupStudied(app.supabase, userId, groupId, willBeStudied);
-    } catch (err) {
-      console.error('[Phase 4] Failed to persist group study state:', err);
-    }
-
-    app.render();
+    if (groupId == null || !app.user?.id) return;
+    app.toggleGroupStudied(groupId, !app.relationsStudiedGroups?.has(groupId));
   });
 
   // Relations search — IME-safe with debounce

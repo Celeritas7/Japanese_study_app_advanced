@@ -4,7 +4,10 @@
 // Writes: japanese_kanji_story_drafts, japanese_kanji_group_proposals, japanese_kanji_stories
 const SUPABASE_URL='https://ulgrfumbwjovbjzjiems.supabase.co';
 const SUPABASE_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVsZ3JmdW1id2pvdmJqemppZW1zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjczNzIyNjcsImV4cCI6MjA4Mjk0ODI2N30.ix5Vh4Y3GXNbQbzVtTD_WSko0L3cr5q_eCnTuDEMh7M';
-const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+import { installEditorHold } from './editor-hold.mjs';
+import { createVerifiedTechnicalClient, observeVerifiedUser } from './technical-session.mjs';
+const { client: sb, gate: technicalSession } = createVerifiedTechnicalClient(window.supabase.createClient, SUPABASE_URL, SUPABASE_ANON_KEY, { requireMutationLease: true });
+installEditorHold(document, 'stories');
 const ADMIN_ID='d469efb7-f9e1-4b49-8b14-75a42b4d22e0';
 const STUDY_APP='../../index.html';
 const BATCH=9; // full-length stories: one Claude reply holds ~9 comfortably
@@ -21,10 +24,10 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&g
 // highlight Japanese runs inside bilingual prose
 const jp=s=>esc(s).replace(/([\u3040-\u30ff\u4e00-\u9fff]+)/g,'<span class="jp">$1</span>');
 
-async function pageAll(table,cols,order){
+async function pageAll(table,cols,order,scoped=sb){
   let out=[],p=0,fellBack=false;const size=1000;
   for(;;){
-    const{data,error}=await sb.from(table).select(cols).range(p*size,(p+1)*size-1).order(order);
+    const{data,error}=await scoped.from(table).select(cols).range(p*size,(p+1)*size-1).order(order);
     if(error){
       // unknown column — retry the whole table with * so a schema drift can't silently empty the list
       if(!fellBack&&cols!=='*'&&/column|does not exist|42703/i.test(error.message)){
@@ -71,11 +74,15 @@ class StoryPanel{
     this.init();
   }
   async init(){
-    const{data:{session}}=await sb.auth.getSession();
-    this.user=session?.user||null;
-    sb.auth.onAuthStateChange((_e,s)=>{const had=!!this.user;this.user=s?.user||null;if(!had&&this.user)this.loadAll();else this.render()});
-    if(this.user)await this.loadAll();else this.render();
+    const observer=observeVerifiedUser(technicalSession,user=>{
+      this.user=user;
+      if(!user){this.ready=false;this.demo=false;this.groups=[];this.stories=[];this.drafts=[];this.proposals=[];this.alerts=[];this.components=[];this.kanjiWords=new Map();this.sheet=null}
+      else this.loadAll().catch(()=>{});
+      this.render();
+    });
+    await observer.ready;
   }
+
   isAdmin(){return this.demo||this.user?.id===ADMIN_ID}
   ro(){if(this.demo){this.toast('Preview mode — sign in to save');return true}return false}
 
@@ -108,19 +115,24 @@ class StoryPanel{
 
   // ===== DATA =====
   async loadAll(){
+    const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);
     this.render();
     const[groups,stories,alerts]=await Promise.all([
-      pageAll('japanese_kanji_story_groups','*','group_number'),
-      pageAll('japanese_kanji_stories','*','id'),
-      sb.from('japanese_story_alerts').select('*').eq('resolved',false).then(r=>r.data||[],()=>[])
+      pageAll('japanese_kanji_story_groups','*','group_number',scoped),
+      pageAll('japanese_kanji_stories','*','id',scoped),
+      scoped.from('japanese_story_alerts').select('*').eq('resolved',false).then(r=>r.data||[],()=>[])
     ]);
+    await technicalSession.assert(lease);
     this.groups=groups;this.stories=stories;this.alerts=alerts;
-    const d=await sb.from('japanese_kanji_story_drafts').select('*').order('created_at',{ascending:false});
+    const d=await scoped.from('japanese_kanji_story_drafts').select('*').order('created_at',{ascending:false});
     if(d.error&&/does not exist|schema cache/i.test(d.error.message))this.missingTable=true;
+    await technicalSession.assert(lease);
     this.drafts=d.data||[];
-    const p=await sb.from('japanese_kanji_group_proposals').select('*').eq('status','pending');
+    const p=await scoped.from('japanese_kanji_group_proposals').select('*').eq('status','pending');
+    await technicalSession.assert(lease);
     this.proposals=p.data||[];
-    const c=await sb.from('japanese_kanji_components').select('*').order('glyph');
+    const c=await scoped.from('japanese_kanji_components').select('*').order('glyph');
+    await technicalSession.assert(lease);technicalSession.release(lease);
     this.components=c.data||[];
     // Paint now. The vocabulary master list (thousands of rows, only needed for the
     // "No story" tab and example words) loads from cache or in the background.
@@ -129,11 +141,11 @@ class StoryPanel{
     this.selGroup=this.groups[0]?.id||null;
     this.pickFirst();
     this.render();
-    if(!this.kanjiWords.size)this.loadKanjiMaster().then(()=>{this.saveMasterToCache();this.render()});
+    if(!this.kanjiWords.size)this.loadKanjiMaster().then(()=>{this.saveMasterToCache();this.render()}).catch(()=>{});
   }
   loadMasterFromCache(){
     try{
-      const raw=localStorage.getItem(MASTER_CACHE);
+      const raw=localStorage.getItem(MASTER_CACHE+':account:'+this.user?.id);
       if(!raw)return;
       const{v,at,data}=JSON.parse(raw);
       if(v!==MASTER_VER||Date.now()-at>1000*60*60*24*14)return; // 2 weeks
@@ -146,16 +158,18 @@ class StoryPanel{
     try{
       const out={};
       for(const[ch,ws]of this.kanjiWords)out[ch]=ws.slice(0,3).map(w=>[w.kanji,w.hiragana||'',w.meaning||'']);
-      localStorage.setItem(MASTER_CACHE,JSON.stringify({v:MASTER_VER,at:Date.now(),data:out}));
+      localStorage.setItem(MASTER_CACHE+':account:'+this.user?.id,JSON.stringify({v:MASTER_VER,at:Date.now(),data:out}));
     }catch(e){console.warn('master cache write failed (quota?)',e)}
   }
   async loadKanjiMaster(){
+    const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);
     const rows=[];
     // both vocabulary tables store the gloss as meaning_en (see js/data/words.js)
     for(const t of['japanese_unified_words','japanese_vocabulary']){
-      const r=await pageAll(t,'kanji,hiragana,meaning_en','id');
+      const r=await pageAll(t,'kanji,hiragana,meaning_en','id',scoped);
       rows.push(...r);
     }
+    await technicalSession.assert(lease);technicalSession.release(lease);
     for(const w of rows){
       const word={kanji:w.kanji,hiragana:w.hiragana,meaning:w.meaning_en??w.meaning??''};
       for(const ch of new Set([...(w.kanji||'')].filter(isKanji))){
@@ -605,7 +619,7 @@ ${un.join(' ')}`;
 
   bind(){
     const on=(id,fn,ev='click')=>document.getElementById(id)?.addEventListener(ev,fn);
-    on('loginBtn',()=>sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}}));
+    on('loginBtn',()=>{technicalSession.resume();return sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})});
     on('demoBtn',()=>this.loadDemo());
     on('copyBtn',()=>this.copyPrompt());
     on('pasteBtn',()=>{this.sheet={type:'paste'};this.render()});

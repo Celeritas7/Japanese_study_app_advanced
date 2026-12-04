@@ -1,3 +1,4 @@
+import { ownedKey } from './owned-local-state.mjs';
 // JLPT Vocabulary Master - Render Functions (Study Tab)
 
 import { LEVEL_COLORS, TEST_TYPES, TAB_ICONS } from './config.js';
@@ -171,21 +172,7 @@ export function renderLogin() {
             <span class="font-medium text-gray-700">Continue with Google</span>
           </button>
           
-          <div class="relative my-4">
-            <div class="absolute inset-0 flex items-center">
-              <div class="w-full border-t border-slate-300"></div>
-            </div>
-            <div class="relative flex justify-center text-sm">
-              <span class="px-2 bg-white text-slate-500">or</span>
-            </div>
-          </div>
-          
-          <button id="guestModeBtn" class="w-full flex items-center justify-center gap-3 px-4 py-3 bg-slate-100 border-2 border-slate-200 rounded-xl hover:bg-slate-200 transition-all">
-            <svg class="w-5 h-5 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>
-            </svg>
-            <span class="font-medium text-slate-700">Continue as Guest</span>
-          </button>
+          <p class="text-sm text-slate-500 mt-4">Use your approved study account. Existing local work stays on this device.</p>
         </div>
       </div>
     </div>
@@ -298,7 +285,7 @@ export function renderLevelSelector(app) {
         <!-- Resume Banner -->
         ${(() => {
           try {
-            const raw = localStorage.getItem('study_session');
+            const raw = localStorage.getItem(ownedKey('study_session', app.user?.id));
             if (!raw) return '';
             const s = JSON.parse(raw);
             const savedDate = s.savedAt?.slice(0, 10);
