@@ -1,3 +1,4 @@
+import { ownedKey } from './owned-local-state.mjs';
 // JLPT Vocabulary Master - Home Tab  (v2 — full-bleed rotating Focus hero)
 //
 // Drop-in replacement for js/render-home.js. The mode-card GRID is replaced by
@@ -136,9 +137,9 @@ function metaForMode(meta, key) {
 // Read & validate the resume hero data from localStorage.study_session.
 // Returns null when no live session is available so the hero falls back to
 // the day's focus.
-function getResumeData() {
+function getResumeData(app) {
   try {
-    const raw = localStorage.getItem('study_session');
+    const raw = localStorage.getItem(ownedKey('study_session', app.user?.id));
     if (!raw) return null;
     const s = JSON.parse(raw);
     if (!s.words?.length) return null;
@@ -248,7 +249,7 @@ function _homeMainHeader(app) {
   const syncing = app.syncing ? ' · syncing' : ' · synced';
   const todayKey = typeof app._todayKey === 'function'
     ? app._todayKey()
-    : 'practice_' + new Date().toISOString().slice(0, 10);
+    : ownedKey('practice_' + new Date().toISOString().slice(0, 10), app.user?.id);
   let todayCount = 0;
   try {
     const raw = localStorage.getItem(todayKey);
@@ -304,7 +305,7 @@ export function renderHome(app) {
   if (app.homeView === 'groups') return renderGroupPicker(app);
 
   const meta = computeMeta(app);
-  const resume = getResumeData();
+  const resume = getResumeData(app);
 
   // Day-based focus rotation: the spotlight advances each calendar day.
   const i = Math.floor(Date.now() / 86400000) % FOCUS_ROTATION.length;
