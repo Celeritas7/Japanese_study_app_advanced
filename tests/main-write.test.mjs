@@ -743,14 +743,283 @@ test('shipped main recovery review and export freshly verify and include only th
   } finally { f.gate.close(); URL.createObjectURL = originalCreate; globalThis.document = oldDocument; }
 });
 
-test('unknown-word group creation and array/bulk edits remain held before any mutation', async () => {
+test('ambiguous group word identity and array/bulk edits remain held before any mutation', async () => {
   const f = fixture();
   try {
-    assert.equal(await f.app.addWordToGroup(4, '未知'), false);
+    f.app.kanjiWords.push({ id: 8, kanji: '語' });
+    assert.equal(await f.app.addWordToGroup(4, '語'), false);
     assert.equal(await f.app.addTagToSentence(11), false);
     assert.equal(await f.app.removeTagFromSentence(11, 'tag'), false);
     assert.equal(await f.app.bulkLinkSingle(7, 0), false);
     assert.equal(await f.app.bulkSaveAndLinkAll(), false);
     assert.equal(f.calls.length, 0); assert.equal(f.renders, 0); assert.equal(f.app.wordGroupMembers.length, 0);
   } finally { f.gate.close(); }
+});
+
+function relationForm() {
+  const oldDocument = globalThis.document, input = { value: '新語' };
+  globalThis.document = { getElementById(id) { return id === 'addWordKanjiInput' ? input : null; }, querySelector() { return null; } };
+  return { input, close() { globalThis.document = oldDocument; } };
+}
+
+const relationWord = { id: 101, kanji: '新語', hiragana: '', meaning_en: '', hint: '', jlpt_level: '' };
+function relationTransport(url, init) {
+  if (init.method === 'GET') return new Response('[]');
+  const wordTable = new URL(url).pathname.endsWith('/japanese_unified_words');
+  return new Response(JSON.stringify({ id: wordTable ? 101 : 201, ...JSON.parse(init.body) }));
+}
+function relationFixture(transport = relationTransport, storage = memoryStorage()) {
+  const f = fixture(transport, storage);
+  f.app.wordGroups.push({ id: 9, group_name: 'Other group' });
+  f.app.currentTab = 'similar'; f.app.selectedWordGroup = f.app.wordGroups[0];
+  return f;
+}
+function relationCheckpoints(storage) {
+  return [...storage.values].filter(([key]) => key.startsWith(DRAFT_RECOVERY_PREFIX))
+    .map(([, raw]) => JSON.parse(raw)).filter(entry => entry.kind.startsWith('Relation '));
+}
+
+test('shipped unknown-word relation form checkpoints both IDs and confirms one original group without invented fields', async () => {
+  const form = relationForm(), f = relationFixture();
+  f.storage.setItem('legacy_relation_draft', 'unowned original bytes');
+  try {
+    await f.app.addWordToGroup(4, form.input.value);
+    assert.equal(f.calls.length, 4); assert.equal(f.renders, 1); assert.equal(f.app.pendingOperations.size, 0);
+    const writes = f.calls.filter(([, init]) => init.method === 'POST');
+    assert.deepEqual(JSON.parse(writes[0][1].body), { kanji: '新語', hiragana: '', meaning_en: '', hint: '', jlpt_level: '' });
+    assert.deepEqual(JSON.parse(writes[1][1].body), { group_id: 4, word_id: 101, sort_order: 1 });
+    assert.ok(writes.every(([, init]) => new Headers(init.headers).get('authorization') === 'Bearer token-a'));
+    const checkpoints = relationCheckpoints(f.storage);
+    assert.equal(checkpoints.length, 2); assert.ok(checkpoints.every(entry => entry.ownerId === A));
+    assert.equal(checkpoints[0].payload.word.id, 101); assert.equal(checkpoints[1].payload.membership.id, 201);
+    assert.equal(checkpoints[0].payload.workflowId, checkpoints[1].payload.workflowId);
+    assert.equal(checkpoints[0].payload.originalIntent.group_id, 4);
+    assert.equal(f.app.kanjiWords.find(word => word.id === 101).kanji, '新語');
+    assert.deepEqual(f.app.wordGroupMembers, [{ id: 201, group_id: 4, word_id: 101, sort_order: 1 }]);
+    assert.deepEqual(f.app._wordGroupLookup[101], [4]); assert.equal(f.app._groupMemberCount[4], 1);
+    assert.equal(f.storage.getItem('legacy_relation_draft'), 'unowned original bytes');
+  } finally { f.gate.close(); form.close(); }
+});
+
+test('freshly found word and membership keep their existing fields without duplicate inserts', async () => {
+  const form = relationForm();
+  for (const membershipExists of [false, true]) {
+    const existingWord = { ...relationWord, hiragana: 'しんご', meaning_en: 'existing meaning' };
+    const f = relationFixture((url, init) => {
+      if (init.method === 'GET' && new URL(url).pathname.endsWith('/japanese_unified_words'))
+        return new Response(JSON.stringify([existingWord]));
+      if (init.method === 'GET' && membershipExists)
+        return new Response(JSON.stringify([{ id: 202, group_id: 4, word_id: 101, sort_order: 17 }]));
+      return relationTransport(url, init);
+    });
+    try {
+      await f.app.addWordToGroup(4, form.input.value);
+      assert.equal(f.calls.filter(([, init]) => init.method === 'POST').length, membershipExists ? 0 : 1);
+      assert.equal(f.app.kanjiWords.find(word => word.id === 101).meaning_en, 'existing meaning');
+      assert.equal(f.app.wordGroupMembers[0].sort_order, membershipExists ? 17 : 1);
+      assert.equal(f.app.pendingOperations.size, 0);
+    } finally { f.gate.close(); }
+  }
+  form.close();
+});
+
+test('ambiguous fresh word lookup holds the original relation intent without creating a guessed word', async () => {
+  const form = relationForm(), f = relationFixture(() => new Response(JSON.stringify([relationWord, { ...relationWord, id: 102 }])));
+  try {
+    await f.app.addWordToGroup(4, form.input.value);
+    assert.equal(f.calls.length, 1); assert.equal(f.calls[0][1].method, 'GET');
+    assert.equal(f.renders, 0); assert.equal(f.app.pendingOperations.size, 1); assert.equal(f.app.wordGroupMembers.length, 0);
+  } finally { f.gate.close(); form.close(); }
+});
+
+test('wrong word representation retains the compound intent and prevents every membership request', async () => {
+  const form = relationForm(), f = relationFixture((url, init) => init.method === 'POST'
+    ? new Response(JSON.stringify({ ...relationWord, kanji: '別語' })) : relationTransport(url, init));
+  try {
+    await f.app.addWordToGroup(4, form.input.value);
+    assert.equal(f.calls.length, 2); assert.equal(f.renders, 0); assert.equal(f.app.pendingOperations.size, 1);
+    assert.equal(relationCheckpoints(f.storage).length, 0); assert.equal(f.app.kanjiWords.length, 1);
+  } finally { f.gate.close(); form.close(); }
+});
+
+for (const failure of ['empty', 'lost', 'wrong target', 'wrong order']) test('word acknowledgement survives an unconfirmed membership: ' + failure, async () => {
+  const form = relationForm(), f = relationFixture((url, init) => {
+    if (init.method === 'POST' && new URL(url).pathname.endsWith('/japanese_word_group_members')) {
+      if (failure === 'lost') throw new Error('membership may have applied before connection loss');
+      if (failure === 'empty') return new Response('[]');
+      const row = { id: 201, ...JSON.parse(init.body) };
+      if (failure === 'wrong target') row.word_id = 999; else row.sort_order = 50;
+      return new Response(JSON.stringify(row));
+    }
+    return relationTransport(url, init);
+  });
+  try {
+    await f.app.addWordToGroup(4, form.input.value);
+    assert.equal(f.calls.length, 4); assert.equal(f.calls.filter(([, init]) => init.method === 'POST').length, 2);
+    assert.equal(f.renders, 0); assert.equal(f.app.wordGroupMembers.length, 0); assert.equal(f.app.kanjiWords.length, 1);
+    const [receipt] = [...readPendingWrites(f.storage).values()];
+    assert.equal(receipt.ownerId, A); assert.equal(receipt.target, 'group-word:create');
+    assert.equal(receipt.payload.word.kanji, '新語'); assert.equal(receipt.status, 'unconfirmed');
+    const checkpoints = relationCheckpoints(f.storage);
+    assert.equal(checkpoints.length, 1); assert.equal(checkpoints[0].payload.word.id, 101);
+    assert.equal(form.input.value, '新語');
+  } finally { f.gate.close(); form.close(); }
+});
+
+test('a partially acknowledged word loaded after reload cannot bypass its unresolved parent through the known-word path', async () => {
+  const form = relationForm(), storage = memoryStorage();
+  const first = relationFixture((url, init) => init.method === 'POST' && new URL(url).pathname.endsWith('/japanese_word_group_members')
+    ? new Response('[]') : relationTransport(url, init), storage);
+  let reloaded;
+  try {
+    await first.app.addWordToGroup(4, form.input.value);
+    const original = [...readPendingWrites(storage).values()][0], originalKey = PENDING_WRITE_PREFIX + original.operationId;
+    const originalBytes = storage.getItem(originalKey);
+    reloaded = relationFixture(relationTransport, storage); reloaded.app.kanjiWords.push({ ...relationWord });
+    await reloaded.app.addWordToGroup(4, form.input.value);
+    assert.equal(reloaded.calls.length, 0); assert.equal(reloaded.renders, 0); assert.equal(reloaded.app.wordGroupMembers.length, 0);
+    assert.equal(storage.getItem(originalKey), originalBytes);
+    const retained = [...readPendingWrites(storage).values()];
+    assert.equal(retained.length, 2); assert.equal(retained[1].target, 'group-member:4:101');
+    assert.deepEqual(retained[1].payload, { group_id: 4, word_id: 101, sort_order: 1 });
+  } finally { reloaded?.gate.close(); first.gate.close(); form.close(); }
+});
+
+test('checkpointed word identity still blocks an uncertain retry after its text and selected group change', async () => {
+  const form = relationForm(), storage = memoryStorage();
+  const first = relationFixture((url, init) => init.method === 'POST' && new URL(url).pathname.endsWith('/japanese_word_group_members')
+    ? new Response('[]') : relationTransport(url, init), storage);
+  let reloaded;
+  try {
+    await first.app.addWordToGroup(4, form.input.value);
+    reloaded = relationFixture(relationTransport, storage);
+    reloaded.app.kanjiWords.push({ ...relationWord, kanji: '改名済み' });
+    reloaded.app.selectedWordGroup = reloaded.app.wordGroups[1]; form.input.value = '改名済み';
+    await reloaded.app.addWordToGroup(9, form.input.value);
+    assert.equal(reloaded.calls.length, 0); assert.equal(reloaded.renders, 0);
+    assert.equal(reloaded.app.pendingOperations.size, 2); assert.equal(reloaded.app.wordGroupMembers.length, 0);
+  } finally { reloaded?.gate.close(); first.gate.close(); form.close(); }
+});
+
+test('edited unknown word and group after reload stay in the unresolved original-owner creation family', async () => {
+  const form = relationForm(), storage = memoryStorage();
+  const first = relationFixture((url, init) => {
+    if (init.method === 'POST') throw new Error('word insert may have applied');
+    return relationTransport(url, init);
+  }, storage);
+  let reloaded;
+  try {
+    await first.app.addWordToGroup(4, form.input.value); assert.equal(first.calls.length, 2);
+    reloaded = relationFixture(relationTransport, storage); form.input.value = '別の新語';
+    reloaded.app.selectedWordGroup = reloaded.app.wordGroups[1];
+    await reloaded.app.addWordToGroup(9, form.input.value);
+    assert.equal(reloaded.calls.length, 0); assert.equal(reloaded.renders, 0);
+    const retained = [...readPendingWrites(storage).values()];
+    assert.deepEqual(retained.map(entry => [entry.payload.group_id, entry.payload.word.kanji]), [[4, '新語'], [9, '別の新語']]);
+    assert.ok(retained.every(entry => entry.ownerId === A && entry.target === 'group-word:create'));
+    assert.equal(retained[1].status, 'held');
+  } finally { reloaded?.gate.close(); first.gate.close(); form.close(); }
+});
+
+test('unrelated known words and another verified owner remain independent of an unresolved relation creation', async () => {
+  const form = relationForm(), storage = memoryStorage();
+  const first = relationFixture((url, init) => init.method === 'POST' && new URL(url).pathname.endsWith('/japanese_word_group_members')
+    ? new Response('[]') : relationTransport(url, init), storage);
+  let otherWord, otherOwner;
+  try {
+    await first.app.addWordToGroup(4, form.input.value);
+    const original = [...readPendingWrites(storage).values()][0], key = PENDING_WRITE_PREFIX + original.operationId, raw = storage.getItem(key);
+    otherWord = relationFixture(relationTransport, storage); form.input.value = '語';
+    await otherWord.app.addWordToGroup(4, form.input.value);
+    assert.equal(otherWord.calls.length, 1); assert.equal(otherWord.app.wordGroupMembers[0].word_id, 7);
+    otherOwner = relationFixture(relationTransport, storage); otherOwner.change(B); form.input.value = '新語';
+    await otherOwner.app.addWordToGroup(9, form.input.value);
+    assert.equal(otherOwner.calls.length, 4);
+    assert.ok(otherOwner.calls.every(([, init]) => new Headers(init.headers).get('authorization') === 'Bearer token-b'));
+    assert.equal(storage.getItem(key), raw); assert.equal(readPendingWrites(storage).size, 1);
+  } finally { otherOwner?.gate.close(); otherWord?.gate.close(); first.gate.close(); form.close(); }
+});
+
+test('existing exact word or membership receipts prevent compound replay and keep their original bytes', async () => {
+  const form = relationForm();
+  for (const target of ['ensure-word:新語', 'group-member:4:101']) {
+    const storage = memoryStorage(), prior = seedPending(storage, target);
+    const f = relationFixture((url, init) => init.method === 'GET' && new URL(url).pathname.endsWith('/japanese_unified_words')
+      ? new Response(JSON.stringify([relationWord])) : relationTransport(url, init), storage);
+    try {
+      await f.app.addWordToGroup(4, form.input.value);
+      assert.equal(f.calls.length, target.startsWith('ensure-word:') ? 0 : 1);
+      assert.ok(f.calls.every(([, init]) => init.method === 'GET'));
+      assert.equal(f.renders, 0); assert.equal(storage.getItem(prior.key), prior.raw);
+      assert.equal(readPendingWrites(storage).size, 2);
+    } finally { f.gate.close(); }
+  }
+  form.close();
+});
+
+test('unavailable durable relation intent sends no data request and keeps the new proposal in memory', async () => {
+  const form = relationForm(), storage = memoryStorage(), setItem = storage.setItem;
+  storage.setItem = (key, value) => { if (key.startsWith(PENDING_WRITE_PREFIX)) throw new Error('quota'); setItem(key, value); };
+  const f = relationFixture(relationTransport, storage);
+  try {
+    await f.app.addWordToGroup(4, form.input.value);
+    assert.equal(f.calls.length, 0); assert.equal(f.renders, 0);
+    const [receipt] = [...f.app.pendingOperations.values()];
+    assert.equal(receipt.ownerId, A); assert.equal(receipt.payload.word.kanji, '新語');
+    assert.equal(receipt.payload.group_id, 4); assert.equal(receipt.status, 'unconfirmed');
+  } finally { f.gate.close(); form.close(); }
+});
+
+for (const stage of ['Relation word acknowledged', 'Relation membership acknowledged']) test('relation checkpoint quota failure retains the staged result without follow-up or false success: ' + stage, async () => {
+  const form = relationForm(), storage = memoryStorage(), setItem = storage.setItem;
+  storage.setItem = (key, value) => {
+    if (key.startsWith(DRAFT_RECOVERY_PREFIX) && JSON.parse(value).kind === stage) throw new Error('quota');
+    setItem(key, value);
+  };
+  const f = relationFixture(relationTransport, storage);
+  try {
+    await f.app.addWordToGroup(4, form.input.value);
+    assert.equal(f.calls.length, stage.includes('membership') ? 4 : 2);
+    assert.equal(f.renders, 0); assert.equal(f.app.wordGroupMembers.length, 0); assert.equal(f.app.kanjiWords.length, 1);
+    assert.equal(readPendingWrites(storage).size, 1);
+    await f.app._recoveryStore().withOwner(A, snapshot => {
+      const checkpoint = snapshot.variants.find(entry => entry.kind === stage);
+      assert.equal(checkpoint.durable, false); assert.equal(checkpoint.payload.word.id, 101);
+      if (stage.includes('membership')) assert.equal(checkpoint.payload.membership.id, 201);
+    });
+  } finally { f.gate.close(); form.close(); }
+});
+
+test('silent account change after the word checkpoint prevents every membership request under the replacement account', async () => {
+  const form = relationForm(), storage = memoryStorage(), setItem = storage.setItem;
+  const f = relationFixture(relationTransport, storage);
+  storage.setItem = (key, value) => {
+    setItem(key, value);
+    if (key.startsWith(DRAFT_RECOVERY_PREFIX) && JSON.parse(value).kind === 'Relation word acknowledged') f.change(B, { event: false });
+  };
+  try {
+    await f.app.addWordToGroup(4, form.input.value);
+    assert.equal(f.calls.length, 2); assert.equal(f.renders, 0); assert.equal(f.app.wordGroupMembers.length, 0);
+    assert.equal([...readPendingWrites(storage).values()][0].ownerId, A);
+    assert.ok(relationCheckpoints(storage).every(entry => entry.ownerId === A));
+  } finally { f.gate.close(); form.close(); }
+});
+
+test('navigation during relation creation cannot rebind the original group or rerender a newer group view', async () => {
+  const form = relationForm(); let finishWord;
+  const f = relationFixture((url, init) => {
+    if (init.method === 'POST' && new URL(url).pathname.endsWith('/japanese_unified_words'))
+      return new Promise(resolve => { finishWord = () => resolve(new Response(JSON.stringify({ ...relationWord }))); });
+    return relationTransport(url, init);
+  });
+  try {
+    const saving = f.app.addWordToGroup(4, form.input.value);
+    while (!finishWord) await new Promise(resolve => setTimeout(resolve, 0));
+    f.app.selectedWordGroup = f.app.wordGroups[1];
+    finishWord(); await saving;
+    const memberRequest = f.calls.find(([url, init]) => init.method === 'POST' && new URL(url).pathname.endsWith('/japanese_word_group_members'));
+    assert.equal(JSON.parse(memberRequest[1].body).group_id, 4);
+    assert.equal(f.app.wordGroupMembers[0].group_id, 4); assert.equal(f.app.selectedWordGroup.id, 9);
+    assert.equal(f.renders, 0); assert.equal(form.input.value, '新語'); assert.equal(f.app.pendingOperations.size, 0);
+  } finally { f.gate.close(); form.close(); }
 });

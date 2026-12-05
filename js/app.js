@@ -710,30 +710,119 @@ export class JLPTStudyApp {
   async addWordToGroup(groupId, kanji) {
     const wordText = typeof kanji === 'string' ? kanji.trim() : '';
     if (!wordText || !this.wordGroups.some(group => group.id === groupId)) return;
+    const originalView = this._draftViewKey();
+    const originalInput = document.getElementById('addWordKanjiInput')?.value ?? kanji;
+    this._captureRecoveryDraft('group-word', true);
     const candidates = this.kanjiWords.filter(word => word.kanji === wordText);
-    if (candidates.length !== 1) {
-      this._captureRecoveryDraft('group-word', true);
-      showToast('Choose one existing word before adding it to this group. Creating a word and group membership together remains held.', 'error');
+    if (candidates.length > 1) {
+      showToast('More than one word matches. Review the word identity before adding it to this group.', 'error');
       return false;
     }
-    const word = candidates[0];
-    if (this.wordGroupMembers.some(item => item.group_id === groupId && item.word_id === word.id)) {
+    const word = candidates[0] && structuredClone(candidates[0]);
+    if (word && this.wordGroupMembers.some(item => item.group_id === groupId && item.word_id === word.id)) {
       showToast('This word is already listed in the current group view.'); return false;
     }
     const members = this.wordGroupMembers.filter(item => item.group_id === groupId);
-    const payload = { group_id: groupId, word_id: word.id,
+    const membership = { group_id: groupId,
       sort_order: members.length ? Math.max(...members.map(item => item.sort_order || 0)) + 1 : 1 };
-    return this._write('group-member:' + groupId + ':' + word.id, payload,
-      scoped => scoped.from('japanese_word_group_members').insert(payload).select().single(),
-      ({ data }) => {
-        this.wordGroupMembers.push(data);
-        this._wordGroupLookup ||= {}; this._wordGroupLookup[word.id] ||= [];
-        if (!this._wordGroupLookup[word.id].includes(groupId)) this._wordGroupLookup[word.id].push(groupId);
-        this._groupMemberCount ||= {}; this._groupMemberCount[groupId] = (this._groupMemberCount[groupId] || 0) + 1;
-        const input = document.getElementById('addWordKanjiInput');
-        if (!input || input.value.trim() === wordText) this.render();
-        showToast('Existing word added to the group.');
-      }, data => confirmsRows(data, payload, { single: true, requireId: true }));
+    if (word) {
+      const payload = { ...membership, word_id: word.id };
+      return this._write('group-member:' + groupId + ':' + word.id, payload,
+        async (scoped, uid) => {
+          // A partially created word can become a known row after reload. That
+          // must not turn its unresolved compound attempt into a fresh link.
+          await this._assertNoPendingGroupWord(uid, word);
+          return scoped.from('japanese_word_group_members').insert(payload).select().single();
+        }, ({ data }) => this._commitGroupWord(word, data, originalView, originalInput),
+        data => confirmsRows(data, payload, { single: true, requireId: true }));
+    }
+
+    // This is the original main relation form's word shape. Neither shared
+    // table receives an inferred user_id, source column or schema fallback.
+    const wordInput = { kanji: wordText, hiragana: '', meaning_en: '', hint: '', jlpt_level: '' };
+    const target = 'group-word:create';
+    const payload = { workflowId: crypto.randomUUID(), group_id: groupId, word: wordInput, membership };
+    return this._write(target, payload, async (scoped, uid) => {
+      const found = await scoped.from('japanese_unified_words').select('*').eq('kanji', wordText).limit(2);
+      if (found.error) throw found.error;
+      if (!Array.isArray(found.data) || found.data.length > 1) throw new Error('Word identity needs review');
+      const wordCreated = found.data.length === 0;
+      const result = wordCreated
+        ? await scoped.from('japanese_unified_words').insert(wordInput).select().single()
+        : { data: found.data[0], error: null };
+      if (result.error) throw result.error;
+      if (!confirmsRows(result.data, wordCreated ? wordInput : { kanji: wordText }, { single: true, requireId: true }))
+        throw new Error('The intended word is unconfirmed');
+      const confirmedWord = result.data;
+      const retainedWord = this._recoveryStore().capture(uid, 'Relation word acknowledged', {
+        workflowId: payload.workflowId, target, originalIntent: payload, word: confirmedWord, wordCreated });
+      if (!retainedWord.durable) throw new Error('Retain the returned word ID before creating its membership');
+
+      readPendingWrites(this.receiptStorage, this.pendingOperations);
+      if ([...this.pendingOperations.values()].some(entry => entry.ownerId === uid &&
+          entry.target === 'group-member:' + groupId + ':' + confirmedWord.id))
+        throw new Error('An earlier membership needs review');
+      await this._assertNoPendingGroupWord(uid, confirmedWord, payload.workflowId);
+      const expectedMember = { ...membership, word_id: confirmedWord.id };
+      const present = await scoped.from('japanese_word_group_members').select('*')
+        .eq('group_id', groupId).eq('word_id', confirmedWord.id).limit(2);
+      if (present.error) throw present.error;
+      if (!Array.isArray(present.data) || present.data.length > 1) throw new Error('Membership identity needs review');
+      const membershipCreated = present.data.length === 0;
+      const linked = membershipCreated
+        ? await scoped.from('japanese_word_group_members').insert(expectedMember).select().single()
+        : { data: present.data[0], error: null };
+      if (linked.error) throw linked.error;
+      if (!confirmsRows(linked.data, membershipCreated ? expectedMember : { group_id: groupId, word_id: confirmedWord.id },
+          { single: true, requireId: true })) throw new Error('The intended membership is unconfirmed');
+      const retainedLink = this._recoveryStore().capture(uid, 'Relation membership acknowledged', {
+        workflowId: payload.workflowId, target, originalIntent: payload, word: confirmedWord,
+        wordCreated, membership: linked.data, membershipCreated });
+      if (!retainedLink.durable) throw new Error('Retain the returned membership before completing the operation');
+      return { data: { word: confirmedWord, membership: linked.data, wordCreated, membershipCreated }, error: null };
+    }, ({ data }) => this._commitGroupWord(data.word, data.membership, originalView, originalInput),
+    data => confirmsRows(data?.word, data?.wordCreated ? wordInput : { kanji: wordText }, { single: true, requireId: true }) &&
+      confirmsRows(data?.membership, { group_id: groupId, word_id: data.word.id,
+        ...(data.membershipCreated ? { sort_order: membership.sort_order } : {}) }, { single: true, requireId: true }),
+    prior => prior.target === 'ensure-word:' + wordText);
+  }
+
+  async _assertNoPendingGroupWord(ownerId, word, exceptWorkflowId) {
+    readPendingWrites(this.receiptStorage, this.pendingOperations);
+    const unresolved = [...this.pendingOperations.values()].filter(entry => entry.ownerId === ownerId &&
+      entry.target === 'group-word:create' && (!exceptWorkflowId || entry.payload.workflowId !== exceptWorkflowId));
+    if (!unresolved.length) return;
+    if (unresolved.some(entry => typeof entry.payload.workflowId !== 'string' || !entry.payload.workflowId ||
+        typeof entry.payload.word?.kanji !== 'string' || !entry.payload.word.kanji))
+      throw new Error('A retained word and membership attempt needs review');
+    if (unresolved.some(entry => entry.payload.word?.kanji === word.kanji))
+      throw new Error('The earlier word and membership attempt needs review');
+    // Check returned IDs as well as text: another edit may have renamed the
+    // acknowledged word since the interrupted attempt. Recovery stays owner-only.
+    await this._recoveryStore().withOwner(ownerId, snapshot => {
+      if (snapshot.unreadable || snapshot.storageUnavailable) throw new Error('Retained word identities need review');
+      const workflows = new Set(unresolved.map(entry => entry.payload.workflowId));
+      if (snapshot.variants.some(entry => ['Relation word acknowledged', 'Relation membership acknowledged'].includes(entry.kind) &&
+          workflows.has(entry.payload.workflowId) && entry.payload.target === 'group-word:create' && entry.payload.word?.id === word.id))
+        throw new Error('The acknowledged word belongs to an unresolved membership attempt');
+    });
+  }
+
+  _commitGroupWord(word, membership, originalView, originalInput) {
+    if (!this.kanjiWords.some(item => item.id === word.id)) this.kanjiWords.push({ ...word,
+      meaning: word.meaning_en || '', level: word.jlpt_level || '', raw: word.kanji,
+      supporting_word_1: '', supporting_word_2: '', sentence_before: '', sentence_after: '' });
+    this.knownKanjiSet ||= new Set(); this.knownKanjiSet.add(word.kanji);
+    if (!this.wordGroupMembers.some(item => item.id === membership.id)) {
+      this.wordGroupMembers.push(membership);
+      this._groupMemberCount ||= {};
+      this._groupMemberCount[membership.group_id] = (this._groupMemberCount[membership.group_id] || 0) + 1;
+    }
+    this._wordGroupLookup ||= {}; this._wordGroupLookup[word.id] ||= [];
+    if (!this._wordGroupLookup[word.id].includes(membership.group_id)) this._wordGroupLookup[word.id].push(membership.group_id);
+    const input = document.getElementById('addWordKanjiInput');
+    if (this._draftViewKey() === originalView && (!input || input.value === originalInput)) this.render();
+    showToast('Word membership confirmed. Newer drafts stay in place.');
   }
 
   setRelationsFilter(filter) {
