@@ -176,6 +176,9 @@
 const SUPABASE_URL='https://ulgrfumbwjovbjzjiems.supabase.co';
 const SUPABASE_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVsZ3JmdW1id2pvdmJqemppZW1zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjczNzIyNjcsImV4cCI6MjA4Mjk0ODI2N30.ix5Vh4Y3GXNbQbzVtTD_WSko0L3cr5q_eCnTuDEMh7M';
 import { installEditorHold } from './js/editor-hold.mjs';
+import { createLinkedStudyWrites } from './js/linked-study-writes.mjs';
+import { mountLinkedRecovery } from './js/linked-recovery-ui.mjs';
+import { ownedKey } from './js/owned-local-state.mjs';
 import { createVerifiedTechnicalClient, observeVerifiedUser } from './js/technical-session.mjs';
 const { client: sb, gate: technicalSession } = createVerifiedTechnicalClient(window.supabase.createClient, SUPABASE_URL, SUPABASE_ANON_KEY, { requireMutationLease: true });
 installEditorHold(document, 'anime');
@@ -220,13 +223,20 @@ class AnimeReader{
     this.sessions=[];this.loading=false;
     // [NEW] correction state
     this.editMode=false;this.selected=new Set();this.sheet=null;this.sceneTitles={};
+    try{this.receiptStorage=localStorage}catch{this.receiptStorage=null}
+    this.studyWrites=createLinkedStudyWrites({gate:technicalSession,storage:this.receiptStorage,owner:()=>this.user?.id,notify:message=>this.toast(message)});
+    this.recoveryUI=mountLinkedRecovery({document,gate:technicalSession,storage:this.receiptStorage,getOwner:()=>this.user?.id,pending:this.studyWrites.pending});
+    this._displayedContext=null;this._srtText=null;this._navigationRevision=0;
+    document.addEventListener('click',event=>{if(event.target.closest?.('#navBackBtn,#summaryBtn,#backToReadingBtn,#goImportBtn,[data-anime],[data-ep],[data-import-mode],#startFileBtn'))this.advanceNavigation()},true);
+    document.addEventListener('input',()=>{clearTimeout(this._draftTimer);this._draftTimer=setTimeout(()=>this.captureDraft(),250)},true);
+    window.addEventListener('pagehide',()=>this.captureDraft());
     this.init();
   }
 
   async init(){
     this.identityObserver=observeVerifiedUser(technicalSession,user=>{
-      this.user=user;
-      if(!user){this.vocabulary=[];this.vocabLookup={};this.savedAnimeWords={};this.animeList=[];this.episodeList=[];this.dialogueLines=[];this.allTokens=[];this.wordPopup=null;this.sceneTitles={};this.selected.clear();this.sheet=null;this.currentView='browse'}
+      this.captureDraft();this.user=user;
+      if(!user){clearTimeout(this._bmTimer);this._displayedContext=null;this.rawText='';this.srtFile=null;this._srtText=null;this.selectedAnime='';this.selectedEpisode=null;this.sessions=[];this.vocabulary=[];this.vocabLookup={};this.savedAnimeWords={};this.animeList=[];this.episodeList=[];this.dialogueLines=[];this.allTokens=[];this.wordPopup=null;this.sceneTitles={};this.selected.clear();this.sheet=null;this.currentView='browse'}
       else Promise.all([this.loadVocabulary(),this.loadSavedAnimeWords(),this.loadAnimeList()]).catch(()=>{});
       this.render();
     });
@@ -238,54 +248,46 @@ class AnimeReader{
 
   // === DATA ===
   async loadVocabulary(){
-    try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);let a=[],p=0;while(true){const{data,error}=await scoped.from('japanese_vocabulary').select('id,kanji,hiragana,meaning_en,hint,level').range(p*1000,(p+1)*1000-1).order('id');if(error||!data?.length)break;a=a.concat(data);if(data.length<1000)break;p++}
-    await technicalSession.assert(lease);technicalSession.release(lease);this.vocabulary=a;this.vocabLookup={};for(const v of a){if(v.kanji)this.vocabLookup[v.kanji]=v;if(v.hiragana&&!this.vocabLookup[v.hiragana])this.vocabLookup[v.hiragana]=v}
-    console.log(`Vocab: ${a.length}`)}catch(e){console.error(e)}
+    try{await this.studyWrites.read(async db=>{
+      const rows=[];for(let p=0;;p++){const r=await db.from('japanese_vocabulary').select('id,kanji,hiragana,meaning_en,hint,level').range(p*1000,(p+1)*1000-1).order('id');if(r.error)throw r.error;if(!Array.isArray(r.data))throw Error('Invalid vocabulary');rows.push(...r.data);if(r.data.length<1000)return rows}
+    },rows=>{this.vocabulary=rows;this.vocabLookup={};for(const row of rows){if(row.kanji)this.vocabLookup[row.kanji]=row;if(row.hiragana&&!this.vocabLookup[row.hiragana])this.vocabLookup[row.hiragana]=row}})}catch{}
   }
   async loadSavedAnimeWords(){
-    if(!this.user)return;try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);const{data}=await scoped.from('japanese_anime_words').select('*').eq('user_id',this.user.id);await technicalSession.assert(lease);technicalSession.release(lease);this.savedAnimeWords={};for(const w of(data||[]))this.savedAnimeWords[w.base_form]=w}catch(e){console.error(e)}
+    try{await this.studyWrites.read(async(db,uid)=>{
+      const r=await db.from('japanese_anime_words').select('*').eq('user_id',uid);if(r.error)throw r.error;
+      if((r.data||[]).some(row=>row.user_id!==uid))throw Error('Unexpected saved-word owner');return r.data||[];
+    },rows=>{this.savedAnimeWords=Object.fromEntries(rows.map(row=>[row.base_form,row]))})}catch{}
   }
+  advanceNavigation(){this._navigationRevision=(this._navigationRevision||0)+1;this.loading=false}
   async loadAnimeList(){
-    try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);
-      const{data,error}=await scoped.from('japanese_anime_subtitles').select('anime_name').limit(100);
-    await technicalSession.assert(lease);technicalSession.release(lease);
-      if(error){console.log('Subtitles table error:',error.message);this.animeList=[];return}
-      if(!data||data.length===0){this.animeList=[];return}
-      this.animeList=[...new Set(data.map(r=>r.anime_name))];
-    }catch(e){console.error('loadAnimeList:',e);this.animeList=[]}
+    const navigation=this._navigationRevision||0;
+    try{await this.studyWrites.read(async db=>{const r=await db.from('japanese_anime_subtitles').select('anime_name').limit(100);if(r.error)throw r.error;return r.data||[]},rows=>{this.animeList=[...new Set(rows.map(row=>row.anime_name))];if(this.currentView==='browse'&&navigation===(this._navigationRevision||0))this.render()})}catch{}
   }
   async loadEpisodes(animeName){
-    this.loading=true;this.render();
-    try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);
-      const{data,error}=await scoped.from('japanese_anime_subtitles').select('episode').eq('anime_name',animeName).eq('line_number',1).order('episode');
-    await technicalSession.assert(lease);technicalSession.release(lease);
-      if(error){console.error(error);this.episodeList=[];}
-      else{this.episodeList=(data||[]).map(r=>r.episode)}
-    }catch(e){console.error(e);this.episodeList=[]}
-    this.loading=false;this.render();
+    const mark=this.studyWrites.stamp(),navigation=this._navigationRevision||0,request=(this._episodeListRequest||0)+1;this._episodeListRequest=request;this.loading=true;this.render();
+    const stillCurrent=()=>this.studyWrites.current(mark)&&request===this._episodeListRequest&&navigation===(this._navigationRevision||0);
+    try{await this.studyWrites.read(async db=>{const r=await db.from('japanese_anime_subtitles').select('episode').eq('anime_name',animeName).eq('line_number',1).order('episode');if(r.error)throw r.error;return r.data||[]},rows=>{if(stillCurrent()&&this.selectedAnime===animeName)this.episodeList=rows.map(row=>row.episode)})}catch{}
+    finally{if(stillCurrent()){this.loading=false;this.render()}}
   }
   async loadEpisodeDialogue(animeName,episode){
-    this.loading=true;this.render();
-    try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);const{data}=await scoped.from('japanese_anime_subtitles').select('*').eq('anime_name',animeName).eq('episode',episode).order('line_number');
-    await technicalSession.assert(lease);technicalSession.release(lease);
-    if(!data?.length){alert('No dialogue found');this.loading=false;this.render();return}
-    // [CHANGED] keep id + line_number so corrections can write back
-    const rawLines=data.map(r=>({id:r.id,ln:r.line_number,start:r.start_time,end:r.end_time,text:r.dialogue,speaker:r.speaker||'',tokens:r.tokens||null,flag:r.flag??null}));
-    this.processDialogue(rawLines,true);
-    this.selectedAnime=animeName;this.selectedEpisode=episode;
-    this.currentView='reading';
-    this.editMode=false;this.selected.clear();this.sheet=null;
-    await this.loadSceneTitles(animeName,episode); // [NEW]
-    }catch(e){console.error(e)}
-    this.loading=false;this._animateIn=true;this.render();
-    this._restoreBookmark(); // [NEW] jump back to where you left off
+    const mark=this.studyWrites.stamp(),navigation=this._navigationRevision||0,request=(this._episodeRequest||0)+1;this._episodeRequest=request;this.loading=true;this.render();
+    try{await this.studyWrites.read(async db=>{
+      const r=await db.from('japanese_anime_subtitles').select('*').eq('anime_name',animeName).eq('episode',episode).order('line_number');if(r.error)throw r.error;
+      const scenes=await db.from('japanese_anime_scenes').select('start_line,title').eq('anime_name',animeName).eq('episode',episode);if(scenes.error)throw scenes.error;
+      return{rows:r.data||[],scenes:scenes.data||[]};
+    },({rows,scenes})=>{
+      if(request!==this._episodeRequest||navigation!==(this._navigationRevision||0))return;if(!rows.length){this.toast('No dialogue found');return}
+      const raw=rows.map(row=>({id:row.id,ln:row.line_number,start:row.start_time,end:row.end_time,text:row.dialogue,speaker:row.speaker||'',tokens:row.tokens||null,flag:row.flag??null}));
+      this.captureDraft();this.processDialogue(raw,true);this.selectedAnime=animeName;this.selectedEpisode=episode;this.currentView='reading';
+      this.editMode=false;this.selected.clear();this.sheet=null;this.sceneTitles=Object.fromEntries(scenes.map(row=>[row.start_line,row.title]));
+      this.loading=false;this._animateIn=true;this.render();this._restoreBookmark();
+    })}catch{if(this.studyWrites.current(mark)&&request===this._episodeRequest&&navigation===(this._navigationRevision||0))this.toast('Episode could not be verified. Retained work is available for review.')}
+    finally{if(this.studyWrites.current(mark)&&request===this._episodeRequest&&navigation===(this._navigationRevision||0)){this.loading=false;this.render()}}
   }
-  // [NEW] custom scene titles (japanese_anime_scenes); table may not exist yet — fail soft
   async loadSceneTitles(animeName,episode){
-    this.sceneTitles={};
-    try{const lease=await technicalSession.begin();const scoped=technicalSession.scope(lease);const{data}=await scoped.from('japanese_anime_scenes').select('start_line,title').eq('anime_name',animeName).eq('episode',episode);
-    await technicalSession.assert(lease);technicalSession.release(lease);
-    for(const r of(data||[]))this.sceneTitles[r.start_line]=r.title}catch(e){}
+    try{await this.studyWrites.read(async db=>{const r=await db.from('japanese_anime_scenes').select('start_line,title').eq('anime_name',animeName).eq('episode',episode);if(r.error)throw r.error;return r.data||[]},rows=>{
+      if(this.selectedAnime===animeName&&this.selectedEpisode===episode)this.sceneTitles=Object.fromEntries(rows.map(row=>[row.start_line,row.title]));
+    })}catch{}
   }
 
   // === TOKENIZATION ===
@@ -432,15 +434,15 @@ class AnimeReader{
   }
   canEdit(){return this.isAdmin()&&!!this.selectedEpisode} // DB rows only, not file imports
   // === [NEW] BOOKMARK: remembers reading position per anime+episode (localStorage) ===
-  _bmKey(){return `animeBM_${this.selectedAnime}_${this.selectedEpisode}`}
+  _bmKey(){return ownedKey('animeBM_'+this.selectedAnime+'_'+this.selectedEpisode,this.user?.id)}
   _saveBookmark(){
-    if(this.currentView!=='reading'||!this.selectedEpisode)return;
+    if(!this.user||this.currentView!=='reading'||!this.selectedEpisode)return;
     let best=null;
     for(const el of document.querySelectorAll('[data-gl]')){if(el.getBoundingClientRect().top>=110){best=el;break}}
     if(best)try{localStorage.setItem(this._bmKey(),best.dataset.gl)}catch(e){}
   }
   _restoreBookmark(){
-    const v=localStorage.getItem(this._bmKey());if(v==null)return;
+    if(!this.user)return;let v;try{v=localStorage.getItem(this._bmKey())}catch{return}if(v==null||!/^\d+$/.test(v))return;
     const el=document.querySelector(`[data-gl="${v}"]`);if(!el)return;
     const y=el.getBoundingClientRect().top+window.scrollY-110;
     if(y>50){window.scrollTo(0,y);this.toast('\uD83D\uDD16 Resumed where you left off')}
@@ -585,35 +587,53 @@ class AnimeReader{
   }
 
   // === ACTIONS ===
+  captureDraft(){
+    const context=this._displayedContext;if(!context?.ownerId||!this.recoveryUI)return;
+    const form={};for(const id of ['textImportArea','editText','mergeText','newSpkInput','flagNote','sceneTitleInput','corrJson']){const el=document.getElementById(id);if(el)form[id]=el.value||''}
+    const rawText=form.textImportArea??this.rawText??'';
+    if(!rawText&&!this.srtFile&&!this.sheet&&!Object.values(form).some(Boolean))return;
+    this.recoveryUI.capture(context.ownerId,'anime-reader',{...context,rawText,filename:this.srtFile?.name||null,fileText:this._srtText||null,sheet:this.sheet?structuredClone(this.sheet):null,form});
+  }
+  async selectImportFile(file){
+    const mark=this.studyWrites.stamp();if(!mark.ownerId||!file)return;this.advanceNavigation();
+    this.captureDraft();this.srtFile=file;this._srtText=null;this.render();
+    try{const text=await file.text();this.recoveryUI.capture(mark.ownerId,'anime-import-file',{filename:file.name,text});
+      if(this.studyWrites.current(mark)&&this.srtFile===file)this._srtText=text;
+    }catch{if(this.studyWrites.current(mark))this.toast('Keep the original file: its recovery copy could not be read.')}
+  }
   async startFromFile(){
-    let rawLines;
-    if(this.importMode==='srt'&&this.srtFile){const t=await this.srtFile.text();const ext=this.srtFile.name.toLowerCase();rawLines=(ext.endsWith('.ass')||ext.endsWith('.ssa'))?parseASS(t):parseSRT(t)}
-    else if(this.importMode==='text'&&this.rawText.trim()){rawLines=this.rawText.trim().split('\n').filter(l=>l.trim()).map(l=>({start:'',end:'',text:l.trim()}))}
-    else return;
-    if(!rawLines.length){alert('No lines found');return}
-    this.processDialogue(rawLines,false);
-    this.selectedAnime='File Import';this.selectedEpisode=null;
-    this.editMode=false;this.selected.clear();this.sheet=null;this.sceneTitles={};
-    this.currentView='reading';this._animateIn=true;this.render();
+    const mark=this.studyWrites.stamp();if(!mark.ownerId)return;this.captureDraft();let rawLines=[];
+    const file=this.srtFile,mode=this.importMode,raw=this.rawText,view=this.currentView,navigation=this._navigationRevision||0,request=(this._importRequest||0)+1;this._importRequest=request;
+    const stillCurrent=()=>this.studyWrites.current(mark)&&this._importRequest===request&&this.srtFile===file&&this.importMode===mode&&this.rawText===raw&&this.currentView===view&&(this._navigationRevision||0)===navigation;
+    if(mode==='srt'&&file){const text=await file.text();this.recoveryUI.capture(mark.ownerId,'anime-import-file',{filename:file.name,text});if(!stillCurrent())return;
+      const ext=file.name.toLowerCase();rawLines=(ext.endsWith('.ass')||ext.endsWith('.ssa'))?parseASS(text):parseSRT(text);
+    }else if(mode==='text'&&raw.trim()){rawLines=raw.trim().split('\n').filter(line=>line.trim()).map(text=>({start:'',end:'',text}))}else return;
+    if(!stillCurrent())return;if(!rawLines.length){this.toast('No lines found');return}
+    this.processDialogue(rawLines,false);this.selectedAnime='File Import';this.selectedEpisode=null;
+    this.editMode=false;this.selected.clear();this.sheet=null;this.sceneTitles={};this.currentView='reading';this._animateIn=true;this.render();
   }
   async saveWord(token){
-    if(!this.user||!token)return;
-    const base=token.base||token.surface;const hit=t=>t.surface===token.surface||(t.base&&t.base===base);
-    try{const{data,error}=await sb.from('japanese_anime_words').upsert({user_id:this.user.id,surface_form:token.surface,base_form:base,reading:token.vocabEntry?.hiragana||'',pos:'',pos_detail:'',anime_source:this.selectedAnime||'Unknown',episode:this.selectedEpisode?String(this.selectedEpisode):null,created_at:new Date().toISOString()},{onConflict:'user_id,base_form'}).select();
-    if(error){alert('Save failed');return}
-    this.savedAnimeWords[base]=data?.[0]||{};
-    for(const l of this.dialogueLines)for(const t of l.tokens)if(hit(t)&&t.type==='unknown'){t.type='saved';t.savedEntry=this.savedAnimeWords[base]}
-    for(const t of this.allTokens)if(hit(t)){t.type='saved';t.savedEntry=this.savedAnimeWords[base]}
-    this._syncTokenClasses();if(this.wordPopup?.surface===token.surface)this.showWordPopup(token)}catch(e){console.error(e)}
+    if(!this.user||!token)return;this.captureDraft();const original=structuredClone(token),base=original.base||original.surface;
+    const hit=t=>t.surface===original.surface||(t.base&&t.base===base);
+    try{await this.studyWrites.saveAnimeWord({surface_form:original.surface,base_form:base,reading:original.vocabEntry?.hiragana||'',pos:'',pos_detail:'',anime_source:this.selectedAnime||'Unknown',episode:this.selectedEpisode?String(this.selectedEpisode):null},rows=>{
+      this.savedAnimeWords[base]=rows[0];
+      for(const line of this.dialogueLines)for(const t of line.tokens)if(hit(t)&&t.type==='unknown'){t.type='saved';t.savedEntry=rows[0]}
+      for(const t of this.allTokens)if(hit(t)){t.type='saved';t.savedEntry=rows[0]}
+      this._syncTokenClasses();if(this.wordPopup?.surface===original.surface)this.showWordPopup({...original,type:'saved',savedEntry:rows[0]});
+    })}catch{}
   }
   async removeWord(token){
-    if(!this.user||!token)return;
-    const base=token.base||token.surface;const hit=t=>t.surface===token.surface||(t.base&&t.base===base);
-    try{await sb.from('japanese_anime_words').delete().eq('user_id',this.user.id).eq('base_form',base);
-    delete this.savedAnimeWords[base];delete this.savedAnimeWords[token.surface];
-    for(const l of this.dialogueLines)for(const t of l.tokens)if(hit(t)&&t.type==='saved'){t.type='unknown';t.savedEntry=null}
-    for(const t of this.allTokens)if(hit(t)){t.type='unknown';t.savedEntry=null}
-    this._syncTokenClasses();if(this.wordPopup?.surface===token.surface)this.showWordPopup(token)}catch(e){console.error(e)}
+    if(!this.user||!token)return;this.captureDraft();const original=structuredClone(token);
+    const before=original.savedEntry||this.savedAnimeWords[original.base||original.surface];if(!before)return;
+    const base=before.base_form;
+    const sameSaved=entry=>entry?.base_form===base&&entry.user_id===before.user_id;
+    const hit=t=>sameSaved(t.savedEntry)||t.base===base||t.surface===base||t.surface===original.surface;
+    try{await this.studyWrites.removeAnimeWord(before,()=>{
+      for(const key of Object.keys(this.savedAnimeWords))if(sameSaved(this.savedAnimeWords[key]))delete this.savedAnimeWords[key];
+      for(const line of this.dialogueLines)for(const t of line.tokens)if(hit(t)&&t.type==='saved'){t.type='unknown';t.savedEntry=null}
+      for(const t of this.allTokens)if(hit(t)){t.type='unknown';t.savedEntry=null}
+      this._syncTokenClasses();if(this.wordPopup?.surface===original.surface)this.showWordPopup({...original,type:'unknown',savedEntry:null});
+    })}catch{}
   }
   // repaint token colours + the stats row in place (no page rebuild)
   _syncTokenClasses(){
@@ -636,10 +656,11 @@ class AnimeReader{
   closePopup(){this.wordPopup=null;this._syncPopup()}
   getStats(){const k=this.allTokens.filter(t=>t.type==='known').length,u=this.allTokens.filter(t=>t.type==='unknown').length,s=this.allTokens.filter(t=>t.type==='saved').length;return{known:k,unknown:u,saved:s,total:this.allTokens.length}}
   async signIn(){technicalSession.resume();await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})}
-  async signOut(){technicalSession.pause();const{error}=await sb.auth.signOut();this.user=null;this.render();if(error)this.toast("Sign-out is not confirmed")}
+  async signOut(){technicalSession.pause();const{error}=await sb.auth.signOut();if(error&&!this.user)this.toast("Sign-out is not confirmed")}
 
   // === RENDER ===
   render(){
+    this.captureDraft();this._displayedContext=this.user?{ownerId:this.user.id,view:this.currentView,anime:this.selectedAnime,episode:this.selectedEpisode}:null;
     const app=document.getElementById('app');if(!app)return;
     if(!this.user){app.innerHTML=this.renderLogin();this.bindAll();return}
     let body='';
@@ -912,7 +933,7 @@ class AnimeReader{
     document.querySelectorAll('[data-import-mode]').forEach(b=>b.addEventListener('click',()=>{this.importMode=b.dataset.importMode;this.render()}));
     const ta=document.getElementById('textImportArea');if(ta)ta.addEventListener('input',()=>this.rawText=ta.value);
     const dz=document.getElementById('dropZone'),fi=document.getElementById('fileInput');
-    if(dz&&fi){dz.addEventListener('click',()=>fi.click());dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('dragover')});dz.addEventListener('dragleave',()=>dz.classList.remove('dragover'));dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('dragover');if(e.dataTransfer?.files?.[0]){this.srtFile=e.dataTransfer.files[0];this.render()}});fi.addEventListener('change',()=>{if(fi.files?.[0]){this.srtFile=fi.files[0];this.render()}})}
+    if(dz&&fi){dz.addEventListener('click',()=>fi.click());dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('dragover')});dz.addEventListener('dragleave',()=>dz.classList.remove('dragover'));dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('dragover');if(e.dataTransfer?.files?.[0]){this.selectImportFile(e.dataTransfer.files[0])}});fi.addEventListener('change',()=>{if(fi.files?.[0]){this.selectImportFile(fi.files[0])}})}
     document.getElementById('startFileBtn')?.addEventListener('click',()=>this.startFromFile());
     // Word tokens (ignored while in edit mode — checked at click time, not bind time)
     document.querySelectorAll('.word-token[data-line]').forEach(el=>el.addEventListener('click',()=>{if(this.editMode)return;const t=this.dialogueLines[+el.dataset.line]?.tokens[+el.dataset.token];if(t)this.showWordPopup(t)}));

@@ -6,6 +6,9 @@ import { JLPTStudyApp } from '../js/app.js';
 import { installEditorHold, EDITOR_HOLD_MESSAGE } from '../js/editor-hold.mjs';
 import { PENDING_WRITE_PREFIX, readPendingWrites } from '../js/verified-write.mjs';
 import { ownedKey } from '../js/owned-local-state.mjs';
+import { createDraftRecovery, DRAFT_RECOVERY_PREFIX } from '../js/draft-recovery.mjs';
+import { renderRecovery } from '../js/render-recovery.mjs';
+import { attachEventListeners } from '../js/events.js';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -42,11 +45,20 @@ function fixture(transport = returnedIntent, storage = memoryStorage()) {
     user: user(A), pendingOperations: new Map(), receiptStorage: storage, heldDrafts: new Map(),
     markings: { 語: 1 }, markingTimestamps: {}, relationsStudiedGroups: new Set(),
     selfStudyTopics: [], selfStudyWords: [], selectedTopic: { id: 7 },
+    wordGroups: [{ id: 4, group_name: 'Known group' }], wordGroupMembers: [],
+    kanjiWords: [{ id: 7, kanji: '語', hint: 'old hint', jlpt_level: 'N3' }],
+    studyWords: [{ id: 7, kanji: '語', hint: 'old hint', jlpt_level: 'N3' }], currentIndex: 0, srsWords: [],
+    currentTab: 'study', studySubTab: 'kanji', allUnifiedSentences: [
+      { id: 11, sentence: 'First sentence', verified: 'unverified' },
+      { id: 12, sentence: 'Second sentence', verified: 'unverified' }],
+    kanjiSentenceMap: { 7: [{ id: 11, sentence_id: 11, link_id: 21, rating: 1, verified: 'unverified' }] },
+    storyAlertTarget: { kanji: '語', groupKanji: '言', source: 'overlay' }, storyAlertComment: 'Original comment', storyAlertType: 'incorrect',
+    wordAlertTarget: { kanji: '語', hiragana: 'ご', meaning: 'word', source: 'flashcard' }, wordAlertComment: 'Original word comment', wordAlertType: 'wrong_reading',
     render() { renders++; } });
   try { readPendingWrites(storage, app.pendingOperations); } catch { /* fixture can test unavailable storage */ }
-  return { ...verified, app, storage, calls, get renders() { return renders; }, change(id) {
+  return { ...verified, app, storage, calls, get renders() { return renders; }, change(id, { event = true } = {}) {
     session = { access_token: id === A ? 'token-a' : 'token-b', user: user(id) };
-    listener('SIGNED_IN', session); app.user = user(id); app.markings = {};
+    if (event) listener('SIGNED_IN', session); app.user = user(id); app.markings = {};
   } };
 }
 
@@ -176,6 +188,138 @@ test('topic insert lost acknowledgement survives reload and holds exact duplicat
   } finally { first.gate.close(); globalThis.document = oldDocument; }
 });
 
+const createFormCases = [
+  { name: 'topic', method: 'submitNewTopic', target: 'topic:create', legacyTarget: 'topic:Original topic',
+    inputs: { topicNameInput: 'Original topic', topicDescInput: 'Original detail' },
+    field: 'topic_name', initial: 'Original topic', changed: 'Corrected topic',
+    edit(app, controls) { controls.topicNameInput.value = 'Corrected topic'; },
+    isOpen: app => app.showAddTopicModal },
+  { name: 'personal word', method: 'submitNewWord', target: 'self-word:create', legacyTarget: 'self-word:7:語',
+    inputs: { wordKanjiInput: '語', wordHiraganaInput: 'ご', wordMeaningInput: 'word', wordHintInput: 'Original hint' },
+    field: 'kanji', initial: '語', changed: '語彙',
+    edit(app, controls) { controls.wordKanjiInput.value = '語彙'; app.selectedTopic = { id: 8 }; },
+    isOpen: app => app.showAddWordModal },
+  { name: 'story alert', method: 'submitStoryAlert', target: 'story-alert:create', legacyTarget: 'story-alert:語:言:incorrect',
+    inputs: { storyAlertCommentInput: 'Original story report' },
+    field: 'alert_type', initial: 'incorrect', changed: 'missing_story',
+    edit(app, controls) { app.storyAlertType = 'missing_story'; app.storyAlertTarget = { kanji: '別', groupKanji: '刀', source: 'overlay' }; controls.storyAlertCommentInput.value = 'Corrected story report'; },
+    isOpen: app => !!app.storyAlertTarget },
+  { name: 'word alert', method: 'submitWordAlert', target: 'word-alert:create', legacyTarget: 'word-alert:語:wrong_reading',
+    inputs: { wordAlertCommentInput: 'Original word report' },
+    field: 'alert_type', initial: 'wrong_reading', changed: 'wrong_meaning',
+    edit(app, controls) { app.wordAlertType = 'wrong_meaning'; app.wordAlertTarget = { kanji: '別', hiragana: 'べつ', meaning: 'other', source: 'flashcard' }; controls.wordAlertCommentInput.value = 'Corrected word report'; },
+    isOpen: app => !!app.wordAlertTarget }
+];
+
+function createForm(spec) {
+  const oldDocument = globalThis.document;
+  const controls = Object.fromEntries(Object.entries(spec.inputs).map(([id, value]) => [id, { value }]));
+  globalThis.document = { getElementById(id) { return controls[id] || null; }, querySelector() { return null; } };
+  return { controls, close() { globalThis.document = oldDocument; } };
+}
+
+function seedPending(storage, target, ownerId = A, payload = { original: 'preserve these exact bytes' }) {
+  const receipt = { operationId: crypto.randomUUID(), ownerId, target, payload, status: 'unconfirmed' };
+  const key = PENDING_WRITE_PREFIX + receipt.operationId;
+  const raw = JSON.stringify(receipt, null, 2);
+  storage.setItem(key, raw);
+  return { receipt, key, raw };
+}
+
+for (const spec of createFormCases) test('edited ' + spec.name + ' after an uncertain create and reload is retained without another dispatch', async () => {
+  const form = createForm(spec), storage = memoryStorage();
+  const first = fixture(async () => { throw new Error('server may have applied; acknowledgement was lost'); }, storage);
+  let reloaded;
+  try {
+    first.app.showAddTopicModal = true; first.app.showAddWordModal = true;
+    await first.app[spec.method]();
+    assert.equal(first.calls.length, 1); assert.equal(spec.isOpen(first.app), true); assert.equal(first.renders, 0);
+    const original = [...first.app.pendingOperations.values()][0];
+    const originalKey = PENDING_WRITE_PREFIX + original.operationId, originalBytes = storage.getItem(originalKey);
+    assert.equal(original.payload[spec.field], spec.initial);
+    first.gate.close();
+    reloaded = fixture(returnedIntent, storage);
+    reloaded.app.showAddTopicModal = true; reloaded.app.showAddWordModal = true;
+    spec.edit(reloaded.app, form.controls);
+    await reloaded.app[spec.method]();
+    assert.equal(reloaded.calls.length, 0); assert.equal(reloaded.renders, 0); assert.equal(spec.isOpen(reloaded.app), true);
+    const retained = [...readPendingWrites(storage).values()];
+    assert.equal(retained.length, 2);
+    assert.deepEqual(retained.map(entry => entry.payload[spec.field]), [spec.initial, spec.changed]);
+    assert.ok(retained.every(entry => entry.ownerId === A && entry.target === spec.target));
+    assert.equal(retained[1].status, 'held'); assert.equal(storage.getItem(originalKey), originalBytes);
+    assert.deepEqual(reloaded.app.selfStudyTopics, []); assert.deepEqual(reloaded.app.selfStudyWords, []);
+  } finally { reloaded?.gate.close(); first.gate.close(); form.close(); }
+});
+
+for (const spec of createFormCases) test('historical ' + spec.name + ' create receipt holds the edited stable family without rewriting it', async () => {
+  const form = createForm(spec), storage = memoryStorage();
+  const legacy = seedPending(storage, spec.legacyTarget, A, { [spec.field]: spec.initial, retainedDetail: 'earlier variant' });
+  const f = fixture(returnedIntent, storage);
+  try {
+    f.app.showAddTopicModal = true; f.app.showAddWordModal = true;
+    spec.edit(f.app, form.controls);
+    await f.app[spec.method]();
+    assert.equal(f.calls.length, 0); assert.equal(f.renders, 0); assert.equal(spec.isOpen(f.app), true);
+    assert.equal(storage.getItem(legacy.key), legacy.raw);
+    const receipts = [...readPendingWrites(storage).values()];
+    assert.equal(receipts.length, 2); assert.deepEqual(receipts[0], legacy.receipt);
+    assert.equal(receipts[1].target, spec.target); assert.equal(receipts[1].ownerId, A);
+    assert.equal(receipts[1].payload[spec.field], spec.changed); assert.equal(receipts[1].status, 'held');
+  } finally { f.gate.close(); form.close(); }
+});
+
+test('create families leave other owners and unrelated update/delete targets independent', async () => {
+  for (const spec of createFormCases) {
+    const form = createForm(spec), storage = memoryStorage();
+    const otherOwner = seedPending(storage, spec.legacyTarget, B);
+    const unrelated = ['marking:語', 'group-study:7', 'word-hint:7', 'script:7', 'story-request:語']
+      .map(target => seedPending(storage, target));
+    const f = fixture(returnedIntent, storage);
+    try {
+      await f.app[spec.method]();
+      assert.equal(f.calls.length, 1); assert.equal(JSON.parse(f.calls[0][1].body).user_id, A);
+      assert.equal(f.app.pendingOperations.size, 1 + unrelated.length);
+      for (const retained of [otherOwner, ...unrelated]) assert.equal(storage.getItem(retained.key), retained.raw);
+    } finally { f.gate.close(); form.close(); }
+  }
+});
+
+test('a semantically confirmed create permits a later edited create in the same family after reload', async () => {
+  for (const spec of createFormCases) {
+    const form = createForm(spec), storage = memoryStorage(), first = fixture(returnedIntent, storage);
+    let reloaded;
+    try {
+      await first.app[spec.method]();
+      assert.equal(first.calls.length, 1); assert.equal(readPendingWrites(storage).size, 0);
+      reloaded = fixture(returnedIntent, storage); spec.edit(reloaded.app, form.controls);
+      await reloaded.app[spec.method]();
+      assert.equal(reloaded.calls.length, 1); assert.equal(readPendingWrites(storage).size, 0);
+      assert.equal(JSON.parse(reloaded.calls[0][1].body)[spec.field], spec.changed);
+    } finally { reloaded?.gate.close(); first.gate.close(); form.close(); }
+  }
+});
+
+for (const failure of ['malformed earlier receipt', 'quota']) test('edited create is retained with zero dispatch when retention encounters ' + failure, async () => {
+  const spec = createFormCases[0], form = createForm(spec), storage = memoryStorage();
+  const legacy = seedPending(storage, spec.legacyTarget);
+  if (failure === 'quota') storage.setItem = () => { throw new Error('quota'); };
+  else storage.setItem(PENDING_WRITE_PREFIX + 'broken', '{unfinished');
+  const f = fixture(returnedIntent, storage);
+  try {
+    spec.edit(f.app, form.controls); await f.app[spec.method]();
+    assert.equal(f.calls.length, 0); assert.equal(f.renders, 0); assert.equal(storage.getItem(legacy.key), legacy.raw);
+    const proposal = [...f.app.pendingOperations.values()].find(entry => entry.operationId !== legacy.receipt.operationId);
+    assert.equal(proposal.ownerId, A); assert.equal(proposal.target, spec.target);
+    assert.equal(proposal.payload.topic_name, spec.changed); assert.equal(proposal.status, 'unconfirmed');
+    if (failure === 'quota') assert.equal(storage.getItem(PENDING_WRITE_PREFIX + proposal.operationId), null);
+    else {
+      assert.equal(storage.getItem(PENDING_WRITE_PREFIX + 'broken'), '{unfinished');
+      assert.deepEqual(JSON.parse(storage.getItem(PENDING_WRITE_PREFIX + proposal.operationId)), proposal);
+    }
+  } finally { f.gate.close(); form.close(); }
+});
+
 test('storage quota failure holds mutation before dispatch and retains in-memory intent', async () => {
   const storage = memoryStorage(); storage.setItem = () => { throw new Error('quota'); };
   const f = fixture(returnedIntent, storage);
@@ -191,6 +335,9 @@ test('malformed new receipt is retained and prevents a new untracked mutation', 
   await f.app.updateMarking('語', 3);
   assert.equal(f.calls.length, 0); assert.equal(f.renders, 0);
   assert.equal(storage.getItem(PENDING_WRITE_PREFIX + 'broken'), '{unfinished');
+  const retained = [...f.app.pendingOperations.values()][0];
+  assert.equal(retained.ownerId, A); assert.equal(retained.payload.marking, 3);
+  assert.deepEqual(JSON.parse(storage.getItem(PENDING_WRITE_PREFIX + retained.operationId)), retained);
   f.gate.close();
 });
 
@@ -300,7 +447,7 @@ test('held data-manager delete is stopped before legacy save UI or draft loss', 
 
 test('direct main content-edit call is visibly held before touching any data', async () => {
   const f = fixture(); f.app.kanjiWords = [{ id: 7, kanji: '語' }];
-  assert.equal(await f.app.addWordToGroup(4, '語'), false);
+  assert.equal(await f.app.bulkSaveAndLinkAll(), false);
   assert.deepEqual(f.app.kanjiWords, [{ id: 7, kanji: '語' }]); assert.equal(f.calls.length, 0);
   f.gate.close();
 });
@@ -319,4 +466,291 @@ test('live Kanji loader cannot republish captured A words after an account chang
   assert.deepEqual(f.app.studyWords, []); assert.deepEqual(f.app.kanjiSentenceMap, {});
   assert.equal(f.renders, 0); assert.equal(f.calls.length, 1);
   f.gate.close();
+});
+
+function representedChange(url, init) {
+  const params = new URL(url).searchParams, row = { id: 101, ...JSON.parse(init.body || '{}') };
+  for (const field of ['id', 'word_id', 'sentence_id', 'kanji']) {
+    const value = params.get(field);
+    if (value?.startsWith('eq.')) row[field] = /^\d+$/.test(value.slice(3)) ? Number(value.slice(3)) : value.slice(3);
+  }
+  return row;
+}
+const editorCases = [
+  { name: 'hint', run: app => app.updateHint('語', 'new hint'), corrupt: row => { row.kanji = '別'; },
+    check: app => assert.equal(app.kanjiWords[0].hint, 'new hint') },
+  { name: 'sentence rating', run: app => app.rateSentence(21, 3), corrupt: row => { row.rating = 2; },
+    check: app => assert.equal(app.kanjiSentenceMap[7][0].rating, 3) },
+  { name: 'sentence verification', run: app => app.verifySentence(11, 'verified'), corrupt: row => { row.id = 12; },
+    check: app => assert.equal(app.allUnifiedSentences[0].verified, 'verified') },
+  { name: 'existing sentence link', run: app => app.linkSentence(7, 12), corrupt: row => { row.user_id = B; },
+    check: app => assert.equal(app.kanjiSentenceMap[7].at(-1).sentence_id, 12) },
+  { name: 'existing group member', run: app => app.addWordToGroup(4, '語'), corrupt: row => { row.word_id = 8; },
+    check: app => assert.equal(app.wordGroupMembers[0].word_id, 7) },
+  { name: 'story alert', run: app => app.submitStoryAlert(), corrupt: row => { row.user_id = B; },
+    check: app => assert.equal(app.storyAlertTarget, null) },
+  { name: 'word alert', run: app => app.submitWordAlert(), corrupt: row => { row.comment = 'other'; },
+    check: app => assert.equal(app.wordAlertTarget, null) },
+  { name: 'missing-story request', run: app => app.requestMissingStory('語'), corrupt: row => { row.alert_type = 'other'; },
+    check: () => {} }
+];
+
+for (const scenario of editorCases) test('shipped ' + scenario.name + ' requires its exact representation and retains mismatches', async () => {
+  const good = fixture((url, init) => new Response(JSON.stringify(representedChange(url, init))));
+  const bad = fixture((url, init) => { const row = representedChange(url, init); scenario.corrupt(row); return new Response(JSON.stringify(row)); });
+  try {
+    assert.ok(await scenario.run(good.app)); scenario.check(good.app);
+    assert.equal(good.calls.length, 1); assert.equal(good.app.pendingOperations.size, 0);
+    assert.equal(await scenario.run(bad.app), null);
+    assert.equal(bad.calls.length, 1); assert.equal(bad.renders, 0);
+    const pending = [...bad.app.pendingOperations.values()];
+    assert.equal(pending.length, 1); assert.equal(pending[0].ownerId, A); assert.equal(pending[0].status, 'unconfirmed');
+    assert.equal(readPendingWrites(bad.storage).size, 1);
+  } finally { good.gate.close(); bad.gate.close(); }
+});
+
+test('scalar editor updates compare the original value and do not overwrite a zero-row conflict', async () => {
+  for (const [run, field, expected] of [
+    [app => app.updateHint('語', 'new hint'), 'hint', 'eq.old hint'],
+    [app => app.rateSentence(21, 3), 'rating', 'eq.1'],
+    [app => app.verifySentence(11, 'verified'), 'verified', 'eq.unverified']
+  ]) {
+    const f = fixture(async () => new Response('[]'));
+    try {
+      await run(f.app); assert.equal(f.renders, 0);
+      assert.equal(new URL(f.calls[0][0]).searchParams.get(field), expected);
+      assert.equal(f.app.kanjiWords[0].hint, 'old hint'); assert.equal(f.app.kanjiSentenceMap[7][0].rating, 1);
+      assert.equal(f.app.allUnifiedSentences[0].verified, 'unverified'); assert.equal(f.app.pendingOperations.size, 1);
+    } finally { f.gate.close(); }
+  }
+});
+
+test('a silent account change during a shared hint write cannot publish under B', async () => {
+  let finish; const f = fixture((url, init) => new Promise(resolve => { finish = () => resolve(new Response(JSON.stringify(representedChange(url, init)))); }));
+  try {
+    const pending = f.app.updateHint('語', 'A proposed hint');
+    while (!finish) await new Promise(resolve => setTimeout(resolve, 0));
+    f.change(B, { event: false }); finish(); await pending;
+    assert.equal(f.calls.length, 1); assert.equal(f.renders, 0); assert.equal(f.app.kanjiWords[0].hint, 'old hint');
+    assert.equal([...f.app.pendingOperations.values()][0].ownerId, A);
+  } finally { f.gate.close(); }
+});
+
+test('a confirmed alert does not close or replace a newer typed draft', async () => {
+  const oldDocument = globalThis.document, field = { value: 'First proposal' };
+  globalThis.document = { getElementById(id) { return id === 'storyAlertCommentInput' ? field : null; } };
+  let finish; const f = fixture((url, init) => new Promise(resolve => { finish = () => resolve(new Response(JSON.stringify(representedChange(url, init)))); }));
+  try {
+    const pending = f.app.submitStoryAlert();
+    while (!finish) await new Promise(resolve => setTimeout(resolve, 0));
+    field.value = 'Newer draft'; f.app._recoveryDirty = true; f.app._captureRecoveryDraft('input');
+    finish(); await pending;
+    assert.equal(field.value, 'Newer draft'); assert.equal(f.app.storyAlertTarget.kanji, '語'); assert.equal(f.renders, 0);
+    let recovered; await f.app._recoveryStore().withOwner(A, result => { recovered = result; });
+    assert.deepEqual(new Set(recovered.variants.map(item => item.payload.formInputs.storyAlertCommentInput)), new Set(['First proposal', 'Newer draft']));
+  } finally { f.gate.close(); globalThis.document = oldDocument; }
+});
+
+test('unknown word ensure uses one read and at most one insert without schema fallback replay', async () => {
+  const f = fixture((url, init) => init.method === 'GET' ? new Response('[]') : new Response(JSON.stringify({ id: 105, ...JSON.parse(init.body) })));
+  const denied = fixture((_url, init) => init.method === 'GET' ? new Response('[]') : new Response('{"code":"PGRST204","message":"source unavailable"}', { status: 400 }));
+  try {
+    assert.ok(await f.app.saveUnknownWord('新語')); assert.equal(f.calls.length, 2);
+    assert.equal(f.app.kanjiWords.at(-1).kanji, '新語'); assert.equal(f.app.pendingOperations.size, 0);
+    assert.equal(await denied.app.saveUnknownWord('新語'), null); assert.equal(denied.calls.length, 2);
+    assert.equal(denied.app.kanjiWords.length, 1); assert.equal(denied.app.pendingOperations.size, 1);
+  } finally { f.gate.close(); denied.gate.close(); }
+});
+
+test('unknown word ensure confirms an exact existing word without inserting or adopting an owner', async () => {
+  const f = fixture(() => new Response('[{"id":108,"kanji":"既存","hiragana":"きそん","meaning_en":"existing"}]'));
+  try {
+    assert.ok(await f.app.saveUnknownWord('既存'));
+    assert.equal(f.calls.length, 1); assert.equal(f.calls[0][1].method, 'GET');
+    assert.equal(f.app.kanjiWords.at(-1).id, 108); assert.equal(f.app.kanjiWords.at(-1).user_id, undefined);
+  } finally { f.gate.close(); }
+});
+
+function sentenceForm() {
+  const old = globalThis.document;
+  const controls = { newSentenceTextInput: { value: 'New sentence' }, newSentenceMeaningInput: { value: 'New meaning' },
+    newSentenceSourceInput: { value: 'manual' }, newSentenceLevelInput: { value: 'N3' } };
+  globalThis.document = { getElementById(id) { return controls[id] || null; } };
+  return { controls, close() { globalThis.document = old; } };
+}
+function sentenceTransport(url, init) {
+  const row = JSON.parse(init.body);
+  return new Response(JSON.stringify({ id: url.includes('japanese_unified_word_sentences') ? 102 : 101, ...row }));
+}
+
+test('two-step sentence creation confirms both representations and durably retains both returned IDs', async () => {
+  const form = sentenceForm(), f = fixture(sentenceTransport);
+  try {
+    f.app.showAddSentenceSheet = true;
+    assert.ok(await f.app.submitNewSentence()); assert.equal(f.calls.length, 2); assert.equal(f.renders, 1);
+    assert.equal(f.app.showAddSentenceSheet, false); assert.equal(f.app.pendingOperations.size, 0);
+    assert.equal(f.app.kanjiSentenceMap[7].at(-1).sentence_id, 101);
+    let recovered; await f.app._recoveryStore().withOwner(A, result => { recovered = result; });
+    const final = recovered.variants.find(item => item.kind === 'Sentence link acknowledged');
+    assert.equal(final.payload.sentence.id, 101); assert.equal(final.payload.link.id, 102); assert.equal(final.durable, true);
+  } finally { f.gate.close(); form.close(); }
+});
+
+test('partial sentence creation retains its returned ID through reload and holds an edited retry without replay', async () => {
+  const form = sentenceForm(), storage = memoryStorage();
+  const f = fixture((url, init) => {
+    if (url.includes('japanese_unified_word_sentences')) throw new Error('lost link acknowledgement');
+    return sentenceTransport(url, init);
+  }, storage);
+  try {
+    f.app.showAddSentenceSheet = true;
+    assert.equal(await f.app.submitNewSentence(), null); assert.equal(f.calls.length, 2);
+    assert.equal(f.renders, 0); assert.equal(f.app.showAddSentenceSheet, true);
+    const original = [...f.app.pendingOperations.values()][0];
+    const reload = fixture(sentenceTransport, storage);
+    try {
+      form.controls.newSentenceTextInput.value = 'Changed proposal after uncertain save';
+      assert.equal(await reload.app.submitNewSentence(), null); assert.equal(reload.calls.length, 0);
+      let recovered; await reload.app._recoveryStore().withOwner(A, result => { recovered = result; });
+      const first = recovered.variants.find(item => item.kind === 'Sentence creation acknowledged');
+      assert.equal(first.payload.sentence.id, 101); assert.equal(first.payload.workflowId, original.payload.workflowId);
+      assert.equal(reload.app.pendingOperations.size, 2);
+      assert.deepEqual([...reload.app.pendingOperations.values()].map(item => item.payload.sentence.sentence),
+        ['New sentence', 'Changed proposal after uncertain save']);
+    } finally { reload.gate.close(); }
+  } finally { f.gate.close(); form.close(); }
+});
+
+test('quota failure retaining a created sentence prevents the link dispatch', async () => {
+  const form = sentenceForm(), storage = memoryStorage(), save = storage.setItem.bind(storage);
+  storage.setItem = (key, value) => {
+    if (key.startsWith(DRAFT_RECOVERY_PREFIX) && JSON.parse(value).kind === 'Sentence creation acknowledged') throw new Error('quota');
+    save(key, value);
+  };
+  const f = fixture(sentenceTransport, storage);
+  try {
+    await f.app.submitNewSentence(); assert.equal(f.calls.length, 1); assert.equal(f.renders, 0);
+    assert.equal(f.app.pendingOperations.size, 1);
+    let recovery; await f.app._recoveryStore().withOwner(A, result => { recovery = result; });
+    const stage = recovery.variants.find(item => item.kind === 'Sentence creation acknowledged');
+    assert.equal(stage.payload.sentence.id, 101); assert.equal(stage.durable, false);
+  } finally { f.gate.close(); form.close(); }
+});
+
+test('account change after durable sentence acknowledgement prevents a replacement-owner link', async () => {
+  const form = sentenceForm(), storage = memoryStorage(), save = storage.setItem.bind(storage);
+  const f = fixture(sentenceTransport, storage);
+  storage.setItem = (key, value) => {
+    save(key, value);
+    if (key.startsWith(DRAFT_RECOVERY_PREFIX) && JSON.parse(value).kind === 'Sentence creation acknowledged') f.change(B);
+  };
+  try {
+    await f.app.submitNewSentence(); assert.equal(f.calls.length, 1); assert.equal(f.renders, 0);
+    const original = [...f.app.pendingOperations.values()][0];
+    assert.equal(original.ownerId, A); assert.equal(original.status, 'unconfirmed');
+    assert.equal(f.app.allUnifiedSentences.length, 2);
+  } finally { f.gate.close(); form.close(); }
+});
+
+for (const change of ['level', 'word']) test('a delayed sentence acknowledgement keeps a newer ' + change + ' draft open', async () => {
+  const form = sentenceForm(); let finish;
+  const f = fixture((url, init) => url.includes('japanese_unified_word_sentences')
+    ? new Promise(resolve => { finish = () => resolve(sentenceTransport(url, init)); }) : sentenceTransport(url, init));
+  try {
+    f.app.showAddSentenceSheet = true;
+    const pending = f.app.submitNewSentence();
+    while (!finish) await new Promise(resolve => setTimeout(resolve, 0));
+    if (change === 'level') form.controls.newSentenceLevelInput.value = 'N2';
+    else f.app.studyWords = [{ id: 8, kanji: '別' }];
+    f.app._recoveryDirty = true; f.app._captureRecoveryDraft('input');
+    finish(); assert.ok(await pending);
+    assert.equal(f.app.showAddSentenceSheet, true); assert.equal(f.renders, 0);
+    assert.equal(form.controls.newSentenceLevelInput.value, change === 'level' ? 'N2' : 'N3');
+    assert.equal(f.app.allUnifiedSentences.at(-1).jlpt_level, 'N3');
+    assert.equal(f.app.pendingOperations.size, 0);
+  } finally { f.gate.close(); form.close(); }
+});
+
+test('same-owner render preparation preserves active text and live ink without carrying it to another word or owner', () => {
+  const oldDocument = globalThis.document;
+  const ink = { width: 1, height: 1, data: new Uint8ClampedArray([1, 2, 3, 255]) };
+  const fields = { newSentenceTextInput: { value: 'Unsubmitted text' },
+    writingCanvas: { width: 1, height: 1, getContext() { return { getImageData() { return ink; } }; } } };
+  globalThis.document = { getElementById(id) { return fields[id] || null; }, querySelectorAll() { return []; } };
+  const f = fixture();
+  try {
+    f.app._presentedDraft = { ownerId: A, key: f.app._draftViewKey() };
+    const saved = f.app._preserveActiveDraftForRender();
+    assert.equal(f.app.canvasImageData, ink); assert.equal(saved.newSentenceTextInput, 'Unsubmitted text');
+    fields.newSentenceTextInput.value = ''; f.app._restoreVisibleDraftInputs(saved);
+    assert.equal(fields.newSentenceTextInput.value, 'Unsubmitted text');
+    f.app.studyWords = [{ id: 8, kanji: '別' }]; f.app.canvasImageData = null;
+    assert.equal(f.app._preserveActiveDraftForRender(), null); assert.equal(f.app.canvasImageData, null);
+    f.app.user = user(B); assert.equal(f.app._preserveActiveDraftForRender(), null);
+  } finally { f.gate.close(); globalThis.document = oldDocument; }
+});
+
+test('shipped main input, drawing and Clear handlers retain distinct durable variants after reload', async () => {
+  const oldDocument = globalThis.document, oldWindow = globalThis.window, events = {}, buttons = {};
+  const f = fixture();
+  let png = 'data:image/png;base64,Ymxhbms=';
+  const ctx = { fillRect() { png = 'data:image/png;base64,Ymxhbms='; }, getImageData() { return { width: 1, height: 1, data: new Uint8ClampedArray(4) }; }, putImageData() {} };
+  const canvas = { id: 'writingCanvas', width: 1, height: 1, getContext() { return ctx; },
+    toDataURL() { return png; }, addEventListener() {} };
+  const field = { id: 'newSentenceTextInput', value: 'Unsubmitted sentence', matches() { return true; }, addEventListener() {} };
+  const clear = { addEventListener(event, callback) { buttons[event] = callback; } };
+  globalThis.document = { getElementById(id) { return ({ writingCanvas: canvas, newSentenceTextInput: field, clearCanvasBtn: clear })[id] || null; },
+    querySelector() { return null; }, querySelectorAll() { return []; }, addEventListener(name, handler) { events[name] = handler; } };
+  globalThis.window = { addEventListener() {} };
+  try {
+    f.app._installRecoveryCapture(); attachEventListeners(f.app);
+    events.input({ target: field });
+    png = 'data:image/png;base64,aW5r';
+    events.mousemove({ target: canvas, buttons: 1 }); events.mouseup({ target: canvas });
+    buttons.click();
+    const recovered = createDraftRecovery({ storage: f.storage, gate: f.gate });
+    let result; await recovered.withOwner(A, data => { result = data; });
+    assert.ok(result.variants.every(item => item.ownerId === A && item.durable));
+    const drawings = result.variants.map(item => item.payload.canvases.writingCanvas);
+    assert.ok(drawings.includes('data:image/png;base64,aW5r')); assert.ok(drawings.includes('data:image/png;base64,Ymxhbms='));
+    assert.ok(result.variants.every(item => item.payload.formInputs.newSentenceTextInput === 'Unsubmitted sentence'));
+    assert.equal(new Set(result.variants.map(item => item.checkpointId)).size, result.variants.length);
+  } finally { f.gate.close(); globalThis.document = oldDocument; globalThis.window = oldWindow; }
+});
+
+test('shipped main recovery review and export freshly verify and include only the original owner work', async () => {
+  const oldDocument = globalThis.document, originalCreate = URL.createObjectURL, blobs = [], downloads = [];
+  globalThis.document = { getElementById() { return null; }, querySelectorAll() { return []; },
+    createElement() { return { click() { downloads.push({ href: this.href, download: this.download }); } }; } };
+  URL.createObjectURL = blob => { blobs.push(blob); return 'blob:fixture'; };
+  const f = fixture();
+  try {
+    const recovery = f.app._recoveryStore();
+    recovery.capture(A, 'Draft', { text: 'A retained text', canvases: { writingCanvas: 'data:image/png;base64,aW5r' } });
+    recovery.capture(B, 'Draft', { text: 'B private text' });
+    f.app.pendingOperations.set('a', { ownerId: A, target: 'A save', payload: { text: 'A intent' }, status: 'unconfirmed' });
+    f.app.pendingOperations.set('b', { ownerId: B, target: 'B private save', payload: {}, status: 'unconfirmed' });
+    let html; f.app._renderRecoveryPanel = () => { html = renderRecovery(f.app); };
+    await f.app.openRecovery();
+    assert.ok(html.includes('A retained text')); assert.ok(html.includes('A save')); assert.equal(html.includes('B private'), false);
+    await f.app.exportRecovery(); assert.equal(downloads.length, 1);
+    const exported = JSON.parse(await blobs[0].text());
+    assert.equal(exported.ownerId, A); assert.ok(exported.variants.every(item => item.ownerId === A));
+    assert.deepEqual(exported.receipts.map(item => item.target), ['A save']);
+    f.client.auth.getUser = async () => ({ data: { user: null }, error: new Error('verification failed') });
+    await f.app.exportRecovery(); assert.equal(downloads.length, 1);
+    assert.equal(f.calls.length, 0);
+  } finally { f.gate.close(); URL.createObjectURL = originalCreate; globalThis.document = oldDocument; }
+});
+
+test('unknown-word group creation and array/bulk edits remain held before any mutation', async () => {
+  const f = fixture();
+  try {
+    assert.equal(await f.app.addWordToGroup(4, '未知'), false);
+    assert.equal(await f.app.addTagToSentence(11), false);
+    assert.equal(await f.app.removeTagFromSentence(11, 'tag'), false);
+    assert.equal(await f.app.bulkLinkSingle(7, 0), false);
+    assert.equal(await f.app.bulkSaveAndLinkAll(), false);
+    assert.equal(f.calls.length, 0); assert.equal(f.renders, 0); assert.equal(f.app.wordGroupMembers.length, 0);
+  } finally { f.gate.close(); }
 });

@@ -41,21 +41,26 @@ export function confirmsRows(data, expected, { single = false, requireId = false
     Object.entries(expected).every(([key, value]) => row[key] === value));
 }
 
-export async function runVerifiedWrite({ gate, ownerId, pending, storage, target, payload, send, commit, confirm }) {
+export async function runVerifiedWrite({ gate, ownerId, pending, storage, target, payload, send, commit, confirm, conflictsWith }) {
   const entry = { operationId: crypto.randomUUID(), ownerId, target,
     payload: structuredClone(payload), status: 'pending' };
   pending.set(entry.operationId, entry);
   let lease, durable = false;
   try {
-    if (!UUID.test(ownerId || '')) throw new Error('An approved original owner is required');
+    if (!UUID.test(entry.operationId) || !UUID.test(ownerId || '')) throw new Error('A fresh operation and approved original owner are required');
+    // Retain this independent proposal even when an older receipt is corrupt.
+    // A quota failure leaves it in memory and still prevents every dispatch.
+    retain(storage, entry);
+    durable = true;
     // Refresh before every attempt, including after reload or another tab's work.
     // Corrupt or unavailable new-format storage holds dispatch without deleting it.
     readPendingWrites(storage, pending);
+    if (conflictsWith !== undefined && typeof conflictsWith !== 'function') throw new Error('Invalid pending-operation family');
+    // Families only add same-owner conflicts; callers can recognize historical
+    // create targets without replacing exact-target holds or rewriting receipts.
     const earlier = [...pending.values()].some(value => value.operationId !== entry.operationId &&
-      value.ownerId === ownerId && value.target === target);
-    if (earlier) entry.status = 'held';
-    retain(storage, entry);
-    durable = true;
+      value.ownerId === ownerId && (value.target === target || conflictsWith?.(value) === true));
+    if (earlier) { entry.status = 'held'; retain(storage, entry); }
     if (earlier) throw new Error('An earlier change needs confirmation before this target can be saved again.');
     lease = await gate.begin();
     if (lease.uid !== ownerId) throw new Error('Account changed before saving');

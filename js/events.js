@@ -255,9 +255,12 @@ export function attachEventListeners(app) {
 
   // ===== CANVAS =====
   document.getElementById('clearCanvasBtn')?.addEventListener('click', () => {
+    app._captureRecoveryDraft('before-clear', true);
     clearCanvas('writingCanvas');
     clearCanvas('srsWritingCanvas');
     app.canvasImageData = null;
+    app._recoveryDirty = true;
+    app._captureRecoveryDraft('clear', true);
   });
 
   // Initialize canvas if present
