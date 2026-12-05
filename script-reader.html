@@ -110,13 +110,27 @@ const studyWrites=createLinkedStudyWrites({gate:technicalSession,storage:receipt
 const recoveryUI=mountLinkedRecovery({document,gate:technicalSession,storage:receiptStorage,getOwner:()=>state.user?.id,pending:studyWrites.pending});
 const FORM_IDS=['addTitle','addCategory','addQuestion','addContent','bulkCategory','bulkContent','editTitle','editCategory','editQuestion','editContent','addWordReading','addWordMeaning','addWordLevel'];
 let displayedContext=null,draftTimer,viewRevision=0;
+// A confirmed write can update its original owner's cache, but may only
+// dismiss the view that initiated it. Retain newer live fields in the DOM.
+function actionFormValues(){
+  return FORM_IDS.map(id=>{const el=document.getElementById(id);return el?el.value:null});
+}
+function scriptActionContext(){
+  return {revision:viewRevision,view:state.view,folder:state.selectedFolder,
+    scriptId:state.selectedScript?.id,mode:state.addMode,popup:state.popup,form:actionFormValues()};
+}
+function scriptActionStillCurrent(context){
+  return context.revision===viewRevision&&context.view===state.view&&context.folder===state.selectedFolder&&
+    context.scriptId===state.selectedScript?.id&&context.mode===state.addMode&&context.popup===state.popup&&
+    actionFormValues().every((value,i)=>value===context.form[i]);
+}
 function captureScriptDraft(){
   if(!displayedContext?.ownerId)return;
   const form={};for(const id of FORM_IDS){const el=document.getElementById(id);if(el)form[id]=el.value||''}
   if(!Object.keys(form).length||!Object.values(form).some(Boolean))return;
   recoveryUI.capture(displayedContext.ownerId,'script-reader',{...displayedContext,form});
 }
-document.addEventListener('click',event=>{if(event.target.closest?.('#backBtn,#addScriptBtn,#addScriptBtn2,#addToFolderBtn,#addToFolderBtn2,#editScriptBtn,[data-go-folders],[data-open-folder],[data-open-script],[data-add-mode]'))viewRevision++},true);
+document.addEventListener('click',event=>{if(event.target.closest?.('#backBtn,#addScriptBtn,#addScriptBtn2,#addToFolderBtn,#addToFolderBtn2,#editScriptBtn,[data-go-folders],[data-open-folder],[data-open-script],[data-add-mode],.word-token:not(.punct)')||event.target.id==='popupOverlay')viewRevision++},true);
 document.addEventListener('input',event=>{if(FORM_IDS.includes(event.target?.id)){clearTimeout(draftTimer);draftTimer=setTimeout(captureScriptDraft,250)}},true);
 window.addEventListener('pagehide',captureScriptDraft);
 
@@ -197,40 +211,56 @@ async function loadPag(table,select='*',scoped=sb,ownerId=null){
   }
 }
 async function saveScript(title,category,content,question,onSaved){
-  captureScriptDraft();
-  try{return await studyWrites.createScript({title,category,content,question},data=>{state.scripts.unshift(data);onSaved?.(data)})}
+  captureScriptDraft();const context=scriptActionContext();
+  try{return await studyWrites.createScript({title,category,content,question},data=>{
+    state.scripts.unshift(data);
+    if(scriptActionStillCurrent(context))onSaved?.(data);
+    else toast('Original script saved. Newer work retained.');
+  })}
   catch{return null}
 }
 async function updateScript(id,updates,onSaved){
   captureScriptDraft();const before=state.scripts.find(row=>row.id===id);if(!before)return null;
-  try{return await studyWrites.updateScript(before,updates,data=>{const at=state.scripts.findIndex(row=>row.id===id);if(at>=0)state.scripts[at]=data;onSaved?.(data)})}
+  const context=scriptActionContext();
+  try{return await studyWrites.updateScript(before,updates,data=>{
+    const at=state.scripts.findIndex(row=>row.id===id);if(at>=0)state.scripts[at]=data;
+    if(scriptActionStillCurrent(context))onSaved?.(data);
+    else toast('Original changes saved. Newer work retained.');
+  })}
   catch{return null}
 }
 async function deleteScript(id){
   captureScriptDraft();const before=state.scripts.find(row=>row.id===id);if(!before||!confirm('Delete this script?'))return;
+  const context=scriptActionContext();
   try{await studyWrites.deleteScript(before,()=>{
     state.scripts=state.scripts.filter(row=>row.id!==id);state.scriptWords=state.scriptWords.filter(row=>row.script_id!==id);
-    if(state.selectedScript?.id===id){state.selectedScript=null;state.view='folder'}toast('Deleted');render();
+    if(scriptActionStillCurrent(context)){
+      if(state.selectedScript?.id===id){state.selectedScript=null;state.view='folder'}toast('Deleted');render();
+    }else toast('Original script deleted. Newer work retained.');
   })}catch{}
 }
 async function saveWordLink(sid,surface,wid){
   captureScriptDraft();const before=state.scripts.find(row=>row.id===sid);if(!before)return;
+  const context=scriptActionContext();
   try{await studyWrites.saveScriptWord(before,surface,wid,rows=>{
     state.scriptWords=state.scriptWords.filter(row=>!(row.script_id===sid&&row.word_id===wid));state.scriptWords.push(rows[0]);
-    if(state.selectedScript?.id===sid)state.popup=null;toast('Saved');render();
+    if(scriptActionStillCurrent(context)){if(state.selectedScript?.id===sid)state.popup=null;toast('Saved');render()}
+    else toast('Original word link saved. Newer work retained.');
   })}catch{}
 }
 async function removeWordLink(sid,wid){
   captureScriptDraft();const before=state.scripts.find(row=>row.id===sid);if(!before)return;
+  const context=scriptActionContext();
   try{await studyWrites.removeScriptWord(before,wid,()=>{
     state.scriptWords=state.scriptWords.filter(row=>!(row.script_id===sid&&row.word_id===wid));
-    if(state.selectedScript?.id===sid)state.popup=null;toast('Removed');render();
+    if(scriptActionStillCurrent(context)){if(state.selectedScript?.id===sid)state.popup=null;toast('Removed');render()}
+    else toast('Original word link removed. Newer work retained.');
   })}catch{}
 }
 
 // RENDER
 function render(){
-  captureScriptDraft();displayedContext=state.user?{ownerId:state.user.id,view:state.view,scriptId:state.selectedScript?.id||null,folder:state.selectedFolder}:null;
+  captureScriptDraft();displayedContext=state.user?{ownerId:state.user.id,view:state.view,scriptId:state.selectedScript?.id||null,folder:state.selectedFolder,addMode:state.addMode,popupSurface:state.popup?.surface||null,popupWordId:state.popup?.wordId||null}:null;
   const app=document.getElementById('app');
   if(!state.user){app.innerHTML=renderLogin();document.getElementById('loginBtn')?.addEventListener('click',async()=>{technicalSession.resume();await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.href}})});return}
   if(state.loading){app.innerHTML=hdr()+'<div class="view"><div class="empty-state"><p>Loading...</p><p style="font-size:10px;color:var(--text-muted);margin-top:8px">v2 | '+state.loadDebug+'</p></div></div>';return}
@@ -378,9 +408,10 @@ function attachListeners(){
   document.getElementById('bulkSaveBtn')?.addEventListener('click',async()=>{
     const content=document.getElementById('bulkContent')?.value||'';
     const cat=document.getElementById('bulkCategory')?.value?.trim()||'general';
-    if(!content.trim())return;const secs=parseBulkSections(content);captureScriptDraft();
+    if(!content.trim())return;const secs=parseBulkSections(content);captureScriptDraft();const context=scriptActionContext();
     try{await studyWrites.createScripts(secs.map(row=>({...row,category:cat})),content,rows=>{
-      state.scripts.unshift(...rows);toast('Saved '+rows.length+' script(s)');state.selectedFolder=cat;state.view='folder';render();
+      state.scripts.unshift(...rows);toast('Saved '+rows.length+' script(s)');
+      if(scriptActionStillCurrent(context)){state.selectedFolder=cat;state.view='folder';render()}
     })}catch{}
   });
   

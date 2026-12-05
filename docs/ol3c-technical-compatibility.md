@@ -95,6 +95,25 @@ Script pagination and word/marking loads buffer results under one original-owner
 
 Private identities and public/private content classification are separate owner approvals. No policies, grants, RPCs, SQL migrations, accounts or hosted records were changed. Existing deployed access remains unchanged. The branch disables Vercel Git deployment; any publishing commit must include `[CF-Pages-Skip]`.
 
+## Script Reader same-account continuation preservation
+
+Confirmed single and bulk script creations, script edits/deletions and existing
+word-link saves/removals update only the original verified owner's cache. Their
+UI continuations additionally compare the initiating view, navigation revision,
+folder, selected script, add mode, popup identity and exact live form fields.
+An older completion cannot dismiss a newer form or popup or rerender over its
+typed work. A completed deletion may leave a newer unsaved edit visibly open
+with the original cache row removed; its text remains available for local
+recovery and a new save cannot silently recreate the deleted row. Captured
+script drafts now retain the add mode and popup word/surface context as well as
+the previous view and script identifiers. Original receipts and server write
+contracts are unchanged.
+
+The added shipped-handler regressions delay acknowledgements during new input,
+mode changes, navigation, deletion and word-popup replacement. Unknown-word
+creation/linking remains held; this correction does not broaden the allowed
+mutation surface, establish server concurrency guarantees or approve content.
+
 ## Validation
 
 Run `npm ci --ignore-scripts --no-audit --no-fund`, `npm test`, and `npm run check:source`. The validation-only dependency pins the same 2.120.0 SDK as the browser CDN.

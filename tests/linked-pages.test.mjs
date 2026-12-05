@@ -255,3 +255,96 @@ test('late A recovery failure cannot close the freshly verified B recovery panel
   rejectA(Error('old account rejected'));await first;
   assert.equal(panel.hidden,false);assert.match(panel.children[2].textContent,/B private/);assert.equal(message.textContent,'');ui.close();
 });
+
+
+// Execute the shipped inline handlers with deliberately delayed acknowledgements.
+// The original cache update must not close, redraw or overwrite a newer form.
+function scriptForm(f, values){
+  for(const [id,value] of Object.entries(values)){const node=element();node.value=value;f.doc.nodes.set(id,node)}
+}
+async function awaitScriptDispatch(ready){
+  for(let i=0;i<200&&!ready();i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.ok(ready(),'The expected original request was dispatched');
+}
+
+test('late single script creation confirms original row without clearing newly typed content',async()=>{
+  let finish;
+  const f=fixture((_url,init)=>new Promise(resolve=>{finish=()=>resolve(Response.json({id:31,...JSON.parse(init.body)}))})),p=scriptPage(f);
+  try{
+    p.state.view='add';p.state.addMode='single';
+    scriptForm(f,{addTitle:'First',addCategory:'study',addQuestion:'',addContent:'Original form',saveSingleBtn:''});
+    p.attachListeners();const saving=f.doc.nodes.get('saveSingleBtn').click();
+    await awaitScriptDispatch(()=>finish);f.doc.nodes.get('addContent').value='Newer private text';finish();await saving;
+    assert.equal(p.state.scripts[0].content,'Original form');assert.equal(p.state.view,'add');assert.equal(p.renders,0);
+    assert.equal(f.doc.nodes.get('addContent').value,'Newer private text');assert.equal(f.receipts().length,0);
+  }finally{f.gate.close()}
+});
+
+test('late bulk script creation keeps newer bulk input and current mode',async()=>{
+  for(const change of ['input','mode']){
+    let finish;
+    const f=fixture((_url,init)=>new Promise(resolve=>{finish=()=>resolve(Response.json(JSON.parse(init.body).map((row,i)=>({id:31+i,...row}))))})),p=scriptPage(f);
+    try{
+      p.state.view='add';p.state.addMode='bulk';
+      scriptForm(f,{bulkCategory:'study',bulkContent:'1. First\nOriginal passage',bulkSaveBtn:''});
+      p.attachListeners();const saving=f.doc.nodes.get('bulkSaveBtn').click();
+      await awaitScriptDispatch(()=>finish);
+      if(change==='input')f.doc.nodes.get('bulkContent').value='Newer bulk text';else p.state.addMode='single';
+      finish();await saving;
+      assert.equal(p.state.scripts[0].content,'Original passage');assert.equal(p.state.view,'add');assert.equal(p.renders,0);
+      if(change==='input')assert.equal(f.doc.nodes.get('bulkContent').value,'Newer bulk text');else assert.equal(p.state.addMode,'single');
+      assert.equal(f.receipts().length,0);
+    }finally{f.gate.close()}
+  }
+});
+
+test('late script edit confirms the original patch without replacing a newer edit or navigation',async()=>{
+  for(const change of ['input','view']){
+    let finish;
+    const f=fixture((_url,init)=>init.method==='GET'?Response.json([original]):new Promise(resolve=>{
+      finish=()=>resolve(Response.json({...original,...JSON.parse(init.body)}));
+    })),p=scriptPage(f);
+    try{
+      p.state.view='edit';
+      scriptForm(f,{editTitle:'Original',editCategory:'study',editQuestion:'',editContent:'Submitted edit',saveEditBtn:''});
+      p.attachListeners();const saving=f.doc.nodes.get('saveEditBtn').click();
+      await awaitScriptDispatch(()=>finish);
+      if(change==='input')f.doc.nodes.get('editContent').value='Newer unsaved edit';else p.state.view='add';
+      finish();await saving;
+      assert.equal(p.state.scripts[0].content,'Submitted edit');assert.equal(p.renders,0);
+      assert.equal(p.state.view,change==='input'?'edit':'add');
+      if(change==='input')assert.equal(f.doc.nodes.get('editContent').value,'Newer unsaved edit');
+      assert.equal(f.receipts().length,0);
+    }finally{f.gate.close()}
+  }
+});
+
+test('late script deletion preserves the newer draft while removing the acknowledged original cache row',async()=>{
+  let finish;
+  const f=fixture((_url,init)=>init.method==='GET'?Response.json([original]):new Promise(resolve=>{finish=()=>resolve(Response.json([original]))})),p=scriptPage(f);
+  try{
+    p.state.view='edit';scriptForm(f,{editContent:'At deletion'});
+    const deleting=p.deleteScript(7);await awaitScriptDispatch(()=>finish);
+    f.doc.nodes.get('editContent').value='Keep this newer work';finish();await deleting;
+    assert.equal(p.state.scripts.length,0);assert.equal(p.state.scriptWords.length,0);
+    assert.equal(p.renders,0);assert.equal(p.state.view,'edit');assert.equal(f.doc.nodes.get('editContent').value,'Keep this newer work');
+    assert.equal(f.receipts().length,0);
+  }finally{f.gate.close()}
+});
+
+test('late word-link save or removal cannot dismiss a newer popup in the same script',async()=>{
+  for(const action of ['save','remove']){
+    let finish;
+    const result=action==='save'?[{script_id:7,word_id:9,surface_form:'new'}]:[{script_id:7,word_id:8,surface_form:'語'}];
+    const f=fixture((_url,init)=>init.method==='GET'?Response.json([original]):new Promise(resolve=>{finish=()=>resolve(Response.json(result))})),p=scriptPage(f);
+    try{
+      p.state.view='read';p.state.popup={surface:'語',wordId:8};
+      const saving=action==='save'?p.saveWordLink(7,'new',9):p.removeWordLink(7,8);
+      await awaitScriptDispatch(()=>finish);
+      const newer={surface:'別',wordId:null};p.state.popup=newer;scriptForm(f,{addWordMeaning:'Newer translation'});
+      finish();await saving;
+      assert.equal(p.state.popup,newer);assert.equal(p.renders,0);assert.equal(f.doc.nodes.get('addWordMeaning').value,'Newer translation');
+      assert.equal(p.state.scriptWords.length,action==='save'?2:0);assert.equal(f.receipts().length,0);
+    }finally{f.gate.close()}
+  }
+});
