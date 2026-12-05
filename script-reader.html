@@ -444,23 +444,16 @@ function attachListeners(){
     const level=document.getElementById('addWordLevel')?.value||'';
     if(!reading&&!meaning){toast('Enter reading or meaning','error');return}
     
-    const{data,error}=await sb.from('japanese_unified_words').insert({
-      kanji:surface, hiragana:reading, meaning_en:meaning, jlpt_level:level||'', source:'script_tap'
-    }).select().single();
-    
-    if(error){toast('Add failed: '+error.message,'error');return}
-    
-    // Update local state
-    state.words.push(data);
-    _wordsLoaded=true;
-    
-    // Auto-link to current script
-    if(state.selectedScript){
-      await saveWordLink(state.selectedScript.id,surface,data.id);
-    }
-    
-    toast('\u2714 Added: '+surface);
-    state.popup=null;render();
+    const before=state.selectedScript&&state.scripts.find(row=>row.id===state.selectedScript.id);
+    if(!before){toast('The original script is unavailable','error');return}
+    captureScriptDraft();const context=scriptActionContext();
+    try{await studyWrites.createScriptWord(before,{surface,reading,meaning,level},data=>{
+      if(!state.words.some(row=>row.id===data.word.id))state.words.push(data.word);
+      state.scriptWords=state.scriptWords.filter(row=>!(row.script_id===data.link.script_id&&row.word_id===data.link.word_id));
+      state.scriptWords.push(data.link);
+      if(scriptActionStillCurrent(context)){toast('Word and script link confirmed');state.popup=null;render()}
+      else toast('Original word and link confirmed. Newer work retained.');
+    })}catch{}
   });
 }
 

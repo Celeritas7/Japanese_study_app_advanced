@@ -1023,3 +1023,20 @@ test('navigation during relation creation cannot rebind the original group or re
     assert.equal(f.renders, 0); assert.equal(form.input.value, '新語'); assert.equal(f.app.pendingOperations.size, 0);
   } finally { f.gate.close(); form.close(); }
 });
+
+
+test('unresolved Script Reader compound receipt fences shared main creation and known-word membership by acknowledged ID',async()=>{
+  const storage=memoryStorage(),operationId=crypto.randomUUID(),key=PENDING_WRITE_PREFIX+operationId;
+  const raw=JSON.stringify({operationId,ownerId:A,target:'script-word:create',
+    payload:{word:{kanji:'Old spelling'},before:{id:3}},
+    checkpoints:{word:{id:7,kanji:'Old spelling'}},status:'unconfirmed'});
+  storage.setItem(key,raw);
+  const f=fixture(undefined,storage);
+  try{
+    await f.app.saveUnknownWord('Edited spelling');
+    await f.app.addWordToGroup(4,'Unknown spelling');
+    await f.app.addWordToGroup(4,'語');
+    assert.equal(f.calls.length,0);assert.equal(storage.getItem(key),raw);
+    assert.equal(f.app.pendingOperations.size,4);assert.equal(f.app.wordGroupMembers.length,0);
+  }finally{f.gate.close()}
+});

@@ -2,7 +2,7 @@
 // Version 12.0
 
 import { installEditorHold, holdEditorAction } from './editor-hold.mjs';
-import { runVerifiedWrite, readPendingWrites, confirmsRows } from './verified-write.mjs';
+import { runVerifiedWrite, readPendingWrites, confirmsRows, pendingScriptWordConflict } from './verified-write.mjs';
 import { createDraftRecovery, canvasPNG, isLocalPNG } from './draft-recovery.mjs';
 import { renderRecovery, downloadLocalFile } from './render-recovery.mjs';
 import { ownedKey } from './owned-local-state.mjs';
@@ -734,7 +734,8 @@ export class JLPTStudyApp {
           await this._assertNoPendingGroupWord(uid, word);
           return scoped.from('japanese_word_group_members').insert(payload).select().single();
         }, ({ data }) => this._commitGroupWord(word, data, originalView, originalInput),
-        data => confirmsRows(data, payload, { single: true, requireId: true }));
+        data => confirmsRows(data, payload, { single: true, requireId: true }),
+        prior => pendingScriptWordConflict(prior, word));
     }
 
     // This is the original main relation form's word shape. Neither shared
@@ -784,7 +785,7 @@ export class JLPTStudyApp {
     data => confirmsRows(data?.word, data?.wordCreated ? wordInput : { kanji: wordText }, { single: true, requireId: true }) &&
       confirmsRows(data?.membership, { group_id: groupId, word_id: data.word.id,
         ...(data.membershipCreated ? { sort_order: membership.sort_order } : {}) }, { single: true, requireId: true }),
-    prior => prior.target === 'ensure-word:' + wordText);
+    prior => prior.target === 'ensure-word:' + wordText || pendingScriptWordConflict(prior));
   }
 
   async _assertNoPendingGroupWord(ownerId, word, exceptWorkflowId) {
@@ -1217,7 +1218,8 @@ export class JLPTStudyApp {
           supporting_word_1: '', supporting_word_2: '', sentence_before: '', sentence_after: '' });
         this.knownKanjiSet ||= new Set(); this.knownKanjiSet.add(wordText);
         showToast(existing ? 'Existing word confirmed.' : 'Word saved. Reading and meaning can be added in the editor.');
-      }, data => confirmsRows(data, existingConfirmed ? { kanji: wordText } : payload, { single: true, requireId: true }));
+      }, data => confirmsRows(data, existingConfirmed ? { kanji: wordText } : payload, { single: true, requireId: true }),
+      prior => pendingScriptWordConflict(prior));
   }
 
   // ===== ADD SENTENCE BOTTOM SHEET =====

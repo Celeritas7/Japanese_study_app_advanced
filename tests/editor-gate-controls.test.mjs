@@ -76,11 +76,11 @@ test('main prepared controls reach their handlers while tag edits are stopped in
   f.dispose();
 });
 
-test('script prepared actions reach handlers but unknown-word create-and-link stays held', () => {
+test('script prepared actions including unknown-word create-and-link reach handlers', () => {
   const f = fixture('script');
   for (const selector of ['#bulkSaveBtn', '#deleteScriptBtn', '#popupRemoveBtn', '#popupSaveBtn', '#saveEditBtn', '#saveSingleBtn'])
     f.exercise(selector, false);
-  f.exercise('#addWordBtn', true);
+  f.exercise('#addWordBtn', false);
   f.dispose();
 });
 

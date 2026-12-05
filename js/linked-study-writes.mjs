@@ -1,4 +1,4 @@
-import { runVerifiedWrite, readPendingWrites } from './verified-write.mjs';
+import { runVerifiedWrite, readPendingWrites, pendingScriptWordConflict } from './verified-write.mjs';
 
 const clone = value => structuredClone(value);
 const validId = value => (Number.isSafeInteger(value) && value > 0) || (typeof value === 'string' && value.length > 0);
@@ -37,11 +37,11 @@ export function createLinkedStudyWrites({ gate, storage, owner, notify = () => {
   try { readPendingWrites(storage, pending); } catch { /* A later write fails closed and preserves corrupt bytes. */ }
   const stamp = () => ({ ownerId: owner(), epoch });
   const current = mark => !!mark?.ownerId && owner() === mark.ownerId && epoch === mark.epoch;
-  async function write(target, payload, send, confirm, commit) {
+  async function write(target, payload, send, confirm, commit, conflictsWith) {
     const mark = stamp();
     try {
       return await runVerifiedWrite({ gate, storage, pending, ownerId: mark.ownerId, target,
-        payload: clone(payload), send, confirm,
+        payload: clone(payload), send, confirm, conflictsWith,
         commit(result) {
           if (!current(mark)) fail('Account changed before confirmation');
           commit?.(result.data);
@@ -108,6 +108,49 @@ export function createLinkedStudyWrites({ gate, storage, owner, notify = () => {
         return db.from('japanese_scripts').delete().eq('id', id).eq('user_id', uid).select();
       }, (data, uid) => exactRows(data, [{ id, user_id: uid, ...fields(before || {}, SCRIPT_FIELDS) }]), commit);
     },
+    createScriptWord(before, input, commit) {
+      before = clone(before);
+      const scriptId = before?.id;
+      const word = { kanji: input.surface, hiragana: input.reading, meaning_en: input.meaning,
+        jlpt_level: input.level || '', source: 'script_tap' };
+      if (!validId(scriptId) || typeof word.kanji !== 'string' || !word.kanji ||
+          typeof word.hiragana !== 'string' || typeof word.meaning_en !== 'string' ||
+          (!word.hiragana && !word.meaning_en)) fail('An original script and vocabulary draft are required');
+      const expectedExisting = { kanji: word.kanji };
+      for (const key of ['hiragana', 'meaning_en', 'jlpt_level']) if (word[key]) expectedExisting[key] = word[key];
+      const target = 'script-word:create';
+      return write(target, { before, word }, async (db, uid, checkpoint) => {
+        await script(db, uid, scriptId, before);
+        const found = await db.from('japanese_unified_words').select('*').eq('kanji', word.kanji).limit(2);
+        if (found.error) throw found.error;
+        if (!Array.isArray(found.data) || found.data.length > 1) fail('Vocabulary identity needs review');
+        const created = found.data.length === 0;
+        const response = created
+          ? await db.from('japanese_unified_words').insert(word).select().single()
+          : { data: found.data[0], error: null };
+        if (response.error) throw response.error;
+        const confirmed = response.data;
+        if (!validId(confirmed?.id) || Array.isArray(confirmed) ||
+            !matchesWrittenRow(confirmed, created ? word : expectedExisting)) fail('Vocabulary acknowledgement needs review');
+        await checkpoint('word', confirmed);
+        readPendingWrites(storage, pending);
+        if ([...pending.values()].some(entry => entry.ownerId === uid &&
+            entry.target === 'script-word:' + scriptId + ':' + confirmed.id))
+          fail('An earlier link needs review');
+        // Recheck the original parent after the word acknowledgement.
+        await script(db, uid, scriptId, before);
+        const row = { script_id: scriptId, word_id: confirmed.id, surface_form: word.kanji };
+        const link = await db.from('japanese_script_words').upsert(row, { onConflict: 'script_id,word_id' }).select();
+        if (link.error) throw link.error;
+        if (!exactRows(link.data, [row])) fail('Script-word link is unconfirmed');
+        await checkpoint('link', link.data[0]);
+        return { data: { word: confirmed, link: link.data[0], created }, error: null };
+      }, data => validId(data?.word?.id) &&
+        matchesWrittenRow(data.word, data.created ? word : expectedExisting) &&
+        matchesWrittenRow(data.link, { script_id: scriptId, word_id: data.word.id, surface_form: word.kanji }), commit,
+      prior => prior.target === 'ensure-word:' + word.kanji || prior.target === 'group-word:create' ||
+        prior.target === 'script:' + scriptId || prior.target.startsWith('script-word:' + scriptId + ':'));
+    },
     saveScriptWord(before, surface, wordId, commit) {
       before = clone(before);
       const scriptId = before?.id, row = { script_id: scriptId, word_id: wordId, surface_form: surface };
@@ -115,7 +158,9 @@ export function createLinkedStudyWrites({ gate, storage, owner, notify = () => {
       return write('script-word:' + scriptId + ':' + wordId, { before, row }, async (db, uid) => {
         await script(db, uid, scriptId);
         return db.from('japanese_script_words').upsert(row, { onConflict: 'script_id,word_id' }).select();
-      }, data => exactRows(data, [row]), commit);
+      }, data => exactRows(data, [row]), commit,
+      prior => pendingScriptWordConflict(prior, { id: wordId, kanji: surface }) ||
+        (prior.target === 'script-word:create' && prior.payload.before?.id === scriptId));
     },
     removeScriptWord(before, wordId, commit) {
       before = clone(before);
@@ -124,7 +169,9 @@ export function createLinkedStudyWrites({ gate, storage, owner, notify = () => {
       return write('script-word:' + scriptId + ':' + wordId, { before, row, action: 'delete' }, async (db, uid) => {
         await script(db, uid, scriptId);
         return db.from('japanese_script_words').delete().eq('script_id', scriptId).eq('word_id', wordId).select();
-      }, data => exactRows(data, [row]), commit);
+      }, data => exactRows(data, [row]), commit,
+      prior => pendingScriptWordConflict(prior, { id: wordId }) ||
+        (prior.target === 'script-word:create' && prior.payload.before?.id === scriptId));
     },
     saveAnimeWord(input, commit) {
       const row = fields(input, ['surface_form', 'base_form', 'reading', 'pos', 'pos_detail', 'anime_source', 'episode']);

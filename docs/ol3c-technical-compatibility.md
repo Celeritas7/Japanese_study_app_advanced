@@ -69,11 +69,11 @@ The main relation form's combined word/membership preparation preserves the prec
 
 Unresolved compound attempts share the owner-local `group-word:create` target. Changed text or selected group cannot replay that uncertain creation after reload. An exact pending `ensure-word:` receipt also holds the new attempt, and an existing exact `group-member:` receipt prevents its membership stage. Loading the created word after interruption cannot bypass the parent through the known-word path: that path checks original kanji and the checkpointed returned word ID, including a later rename or another selected group. Older receipt bytes remain unchanged, and each new proposal is retained separately. Unrelated known words and another verified owner remain independent. Only complete acknowledgement updates the visible caches; a later group view or edited input is not rerendered by the earlier save. These client stages do not supply a server transaction, uniqueness guarantee, ownership classification, or automatic reconciliation/replay.
 
-Main tag add/remove and bulk sentence/link operations remain held before side effects. The tag path requires a verified array-column/conditional-update contract to prevent concurrent-edit loss. The old main bulk-linker implementation remains outside the current event wiring, which moved that workflow to the manager. Data-manager imports, promotion, links, deletion and provider flows, story-panel approval/editing flows, anime correction/administration and script unknown-word creation plus linking retain their holds. A visible notice explains the remaining controls. Capture-phase guards stop held mutation controls before old callbacks can clear forms, spend provider credits, dispatch or show success; held main methods also return before changing state. Read/navigation and local draft input remain available. A transport gate independently refuses every mutation lacking an active explicit operation lease. Reopening a held workflow requires its bounded conversion and adversarial tests within OL-3C. Existing client-side admin checks remain presentation rules, not server authorization.
+Main tag add/remove and bulk sentence/link operations remain held before side effects. The tag path requires a verified array-column/conditional-update contract to prevent concurrent-edit loss. The old main bulk-linker implementation remains outside the current event wiring, which moved that workflow to the manager. Data-manager imports, promotion, links, deletion and provider flows, story-panel approval/editing flows, anime correction/administration and the remaining unsupported editor paths retain their holds. Script unknown-word creation/linking is now prepared as described below. A visible notice explains the remaining controls. Capture-phase guards stop held mutation controls before old callbacks can clear forms, spend provider credits, dispatch or show success; held main methods also return before changing state. Read/navigation and local draft input remain available. A transport gate independently refuses every mutation lacking an active explicit operation lease. Reopening a held workflow requires its bounded conversion and adversarial tests within OL-3C. Existing client-side admin checks remain presentation rules, not server authorization.
 
 ## Prepared script and anime reader operations
 
-`linked-study-writes.mjs` applies the existing receipt journal and original-owner lease to the bounded linked-reader writes below. The capture guards now allow only these converted controls and the prepared main controls; manager/story holds and the blanket form-submit guard remain in place.
+`linked-study-writes.mjs` applies the existing receipt journal and original-owner lease to the bounded linked-reader writes below. The capture guards now allow only these converted controls and the prepared main controls; manager/story holds and the blanket form-submit guard remain in place. The later bounded Script Reader unknown-word conversion is described below.
 
 | Linked action | Prepared behavior and retained limits |
 | --- | --- |
@@ -110,9 +110,34 @@ the previous view and script identifiers. Original receipts and server write
 contracts are unchanged.
 
 The added shipped-handler regressions delay acknowledgements during new input,
-mode changes, navigation, deletion and word-popup replacement. Unknown-word
-creation/linking remains held; this correction does not broaden the allowed
-mutation surface, establish server concurrency guarantees or approve content.
+mode changes, navigation, deletion and word-popup replacement. The subsequent bounded unknown-word conversion described below retains the
+original source shape. Neither correction establishes server concurrency
+guarantees or approves content.
+
+## Script Reader unknown-word creation and linking
+
+The original `script_tap` word insert and existing `script_id,word_id` link
+upsert now run within one verified original-owner operation. The exact owned
+script is read before any word mutation and rechecked before linking. An exact
+existing kanji row can be reused only if its nonempty requested fields match;
+ambiguous or conflicting rows stay held, with no fallback schema or guessed
+owner column. The word ID and exact link are each checkpointed in the original
+receipt before further dispatch or UI success. A separate stable
+`script-word:create` family holds changed input and script retries. Earlier
+shared-word/group/link receipts hold conflicting proposals; an unresolved
+compound receipt also fences corresponding known-word links and main word/group
+creation. Until an acknowledged word identity exists, known-link attempts are
+conservatively held for that original owner. Other owners and unrelated known
+words with a distinct acknowledged identity are not reclassified. Original
+receipt bytes are never rewritten by later proposals. The existing recovery
+export includes the checkpointed receipt. Completion uses the prior view and
+live-form fence. Local storage and read comparisons do not establish a server
+transaction, uniqueness, cross-tab idempotency or final server authorization.
+The capture guard now permits the converted button; all other existing held
+editor controls and the submit guard remain. Fictional SDK regressions exercise
+the shipped handler, existing-row reuse, wrong/changed parent, wrong word,
+lost/empty/wrong link acknowledgement, quota failures, reload conflicts,
+account changes, and newer input preservation.
 
 ## Validation
 

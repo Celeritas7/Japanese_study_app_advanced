@@ -31,6 +31,16 @@ function retain(storage, entry) {
   storage.setItem(PENDING_WRITE_PREFIX + entry.operationId, JSON.stringify(entry));
 }
 
+// A partially acknowledged shared-word creation must not escape its parent
+// by changing the word's text, reopening a known-word form or navigating.
+export function pendingScriptWordConflict(entry, word) {
+  if (entry.target !== 'script-word:create') return false;
+  const prior = entry.payload?.word;
+  const confirmed = entry.checkpoints?.word;
+  if (!word || !prior?.kanji || !confirmed?.id) return true;
+  return prior.kanji === word.kanji || confirmed.id === word.id;
+}
+
 export function confirmsRows(data, expected, { single = false, requireId = false } = {}) {
   if (single && (Array.isArray(data) || !data || typeof data !== 'object')) return false;
   const rows = single ? [data] : data;
@@ -64,7 +74,17 @@ export async function runVerifiedWrite({ gate, ownerId, pending, storage, target
     if (earlier) throw new Error('An earlier change needs confirmation before this target can be saved again.');
     lease = await gate.begin();
     if (lease.uid !== ownerId) throw new Error('Account changed before saving');
-    const result = await send(gate.scope(lease), lease.uid);
+    const checkpoint = async (stage, value) => {
+      if (typeof stage !== 'string' || !/^[a-z][a-z0-9-]*$/.test(stage) ||
+          Object.hasOwn(entry.checkpoints || {}, stage))
+        throw new Error('Invalid or repeated acknowledgement stage');
+      // Preserve the original payload. A stage must be durably retained before
+      // its caller can dispatch any later step under this same verified lease.
+      await gate.assert(lease);
+      entry.checkpoints = { ...entry.checkpoints, [stage]: structuredClone(value) };
+      retain(storage, entry);
+    };
+    const result = await send(gate.scope(lease), lease.uid, checkpoint);
     if (result?.error) throw result.error;
     if (typeof confirm !== 'function' || confirm(result?.data, lease.uid, entry.payload) !== true)
       throw new Error('The server did not confirm the intended owner, target and value');
