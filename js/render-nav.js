@@ -5,6 +5,9 @@
 // screen. Add the wiring described in PATCH.md to app.js and events.js.
 //
 // Colors are literal hex (this app does not load the design-system CSS tokens).
+// The Theme row at the top of the More sheet is handled by js/theme.js.
+
+import { THEMES, getTheme } from './theme.js';
 
 const NAV_ITEMS = [
   { key: 'home',  icon: '🏠', label: 'Home' },
@@ -58,6 +61,8 @@ export function renderMoreSheet(app) {
     <div class="moresheet" data-more-close="1">
       <div class="moresheet__panel" onclick="event.stopPropagation()">
         <div class="moresheet__grip"></div>
+        <div class="moresheet__label">Theme</div>
+        ${renderThemePicker()}
         <div class="moresheet__label">More study modes</div>
         <div class="moresheet__list">
           ${MORE_MODES.map(m => {
@@ -77,6 +82,25 @@ export function renderMoreSheet(app) {
           }).join('')}
         </div>
       </div>
+    </div>
+  `;
+}
+
+// Theme picker shown at the top of the More sheet. Taps are handled by
+// js/theme.js (capture-phase listener), so no events.js wiring is needed.
+function renderThemePicker() {
+  const current = getTheme();
+  return `
+    <div class="themepick" role="group" aria-label="Theme">
+      ${THEMES.map(t => {
+        const on = t.key === current;
+        return `
+          <button type="button" class="themepick__btn ${on ? 'themepick__btn--on' : ''}" data-theme-pick="${t.key}" aria-pressed="${on}">
+            <span class="themepick__swatch" style="background:linear-gradient(135deg, ${t.swatch[0]} 45%, ${t.swatch[1]});"></span>
+            ${t.name}
+          </button>
+        `;
+      }).join('')}
     </div>
   `;
 }
