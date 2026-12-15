@@ -73,11 +73,12 @@ export function attachEventListeners(app) {
   // Stats pill — deferred per project decision; render only, no handler.
 
   // Streak pill → open the streak bottom sheet.
-  document.querySelector('[data-home-streak]')?.addEventListener('click', () => {
+  // (querySelectorAll: the Today card on Home has a second streak button.)
+  document.querySelectorAll('[data-home-streak]').forEach(btn => btn.addEventListener('click', () => {
     app.showStreakSheet = true;
     app.streakCalMonth = 0; // always open on the current month
     app.render();
-  });
+  }));
   // Close on overlay tap (panel stops propagation inline).
   document.querySelector('[data-streak-close]')?.addEventListener('click', () => {
     app.showStreakSheet = false;
