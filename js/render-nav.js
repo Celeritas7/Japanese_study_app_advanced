@@ -5,16 +5,29 @@
 // screen. Add the wiring described in PATCH.md to app.js and events.js.
 //
 // Colors are literal hex (this app does not load the design-system CSS tokens).
-// The Theme row at the top of the More sheet is handled by js/theme.js.
+// The Theme row at the top of the More sheet is handled by js/theme.js, the
+// Daily goal row by js/render-today.js.
 
 import { THEMES, getTheme } from './theme.js';
+import { renderGoalPicker } from './render-today.js';
+
+// Line icons (stroke = currentColor) so the active tab takes the theme colour.
+// Same five destinations as before; Home is called Today and SRS is called
+// Review, as in the preview.
+const ICONS = {
+  home:  '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  study: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7"/>',
+  srs:   '<path d="M20 11a8 8 0 0 0-14.9-4M4 4v4h4M4 13a8 8 0 0 0 14.9 4M20 20v-4h-4"/>',
+  group: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  more:  '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+};
 
 const NAV_ITEMS = [
-  { key: 'home',  icon: '🏠', label: 'Home' },
-  { key: 'study', icon: '📚', label: 'Study' },
-  { key: 'srs',   icon: '🔄', label: 'SRS' },
-  { key: 'group', icon: '🏷️', label: 'Groups' },
-  { key: 'more',  icon: '⋯',  label: 'More' },
+  { key: 'home',  label: 'Today' },
+  { key: 'study', label: 'Study' },
+  { key: 'srs',   label: 'Review' },
+  { key: 'group', label: 'Groups' },
+  { key: 'more',  label: 'More' },
 ];
 
 // Which nav slot lights up for the current app state.
@@ -33,8 +46,8 @@ export function renderBottomNav(app) {
       ${NAV_ITEMS.map(it => {
         const on = it.key === active;
         return `
-          <button type="button" class="appnav__item ${on ? 'appnav__item--active' : ''}" data-nav="${it.key}">
-            <span class="appnav__icon">${it.icon}</span>
+          <button type="button" class="appnav__item ${on ? 'appnav__item--active' : ''}" data-nav="${it.key}" ${on ? 'aria-current="page"' : ''}>
+            <span class="appnav__icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[it.key]}</svg></span>
             <span class="appnav__label">${it.label}</span>
           </button>
         `;
@@ -63,6 +76,8 @@ export function renderMoreSheet(app) {
         <div class="moresheet__grip"></div>
         <div class="moresheet__label">Theme</div>
         ${renderThemePicker()}
+        <div class="moresheet__label">Daily goal</div>
+        ${renderGoalPicker()}
         <div class="moresheet__label">More study modes</div>
         <div class="moresheet__list">
           ${MORE_MODES.map(m => {

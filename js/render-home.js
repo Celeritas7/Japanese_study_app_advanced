@@ -14,6 +14,7 @@
 //                              (currentTab === 'home' && homeView === 'groups')
 
 import { escapeHtml, getMarking } from './utils.js';
+import { renderTodayCard } from './render-today.js';
 
 // ===================================================================
 // Daily streak helpers. Activity rows are [{ activity_date: 'YYYY-MM-DD', ... }].
@@ -321,17 +322,26 @@ export function renderHome(app) {
     practicedToday = data ? Object.keys(data.words || {}).length : 0;
   } catch { /* leave at 0 */ }
 
+  // The Today card carries the resume path now, so the focus hero below it
+  // always shows the day's focus (passing resume: null).
+  const today = renderTodayCard(app, {
+    meta,
+    resume,
+    practicedToday,
+    streak: computeStreak(app.dailyActivity),
+  });
+
   const hero = focusHero({
     mode: focus,
-    resume,
+    resume: null,
     upNext,
-    practicedToday,
+    practicedToday: 0, // the Today ring shows this now
     metaLabel: metaForMode(meta, focus.key),
   });
 
   // NOTE: outer <main> + headers are emitted by app.js render(); this
   // function returns only the content that lives inside <main>.
-  return `<div class="home-focus-screen">${hero}</div>`;
+  return `<div class="home-focus-screen home-focus-screen--today overflow-auto">${today}${hero}</div>`;
 }
 
 // ===================================================================
