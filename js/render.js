@@ -641,6 +641,12 @@ export function renderFlashcard(app) {
 
   const hasContext = ctxBefore || ctxAfter;
 
+  // Card slide-in plays when the word changes, not on every reveal tap
+  // (every tap re-renders the whole screen). _fcLastKey is render-only state.
+  const fcKey = `${app.currentIndex}:${word.kanji || word.raw || ''}`;
+  const fcEnter = app._fcLastKey !== fcKey;
+  app._fcLastKey = fcKey;
+
   // Carousel pill — only rendered when >1 linked sentence exists.
   const carouselPillHtml = sentenceTotal > 1 ? `
     <div class="sentence-carousel-pill absolute top-2 right-2 flex items-center gap-1 bg-amber-900/80 text-amber-50 text-xs font-semibold px-2 py-1 rounded-full" style="z-index: 10;">
@@ -650,14 +656,14 @@ export function renderFlashcard(app) {
     </div>` : '';
   
   return `
-    <div class="flex-1 flex flex-col overflow-hidden">
+    <div class="flex-1 flex flex-col overflow-hidden fc-root">
       <!-- Header -->
       <div class="bg-slate-800 px-4 py-3 flex items-center justify-between">
         <button id="backToWeekDayBtn" class="text-white hover:bg-slate-700 px-3 py-2 rounded-lg">← Back</button>
         <div class="text-center">
           <div class="flex items-center justify-center gap-2">
             <span class="px-2 py-1 ${levelColor.bg} text-white text-xs rounded font-bold">${word.level || 'Self'}</span>
-            <span class="text-emerald-400 font-bold">${word.weekDayLabel || ''}</span>
+            <span class="text-accent-soft font-bold">${word.weekDayLabel || ''}</span>
           </div>
           <span class="text-slate-400 text-sm">${app.currentIndex + 1} / ${app.studyWords.length}</span>
         </div>
@@ -680,7 +686,7 @@ export function renderFlashcard(app) {
       <div class="bg-slate-800 px-4 py-2 border-b border-slate-700">
         <div class="flex justify-center gap-2">
           ${Object.entries(TEST_TYPES).map(([key, t]) => `
-            <button data-test-type="${key}" class="px-3 py-1 rounded-lg text-sm transition-all ${app.selectedTestType === key ? 'bg-blue-500 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}">
+            <button data-test-type="${key}" class="px-3 py-1.5 rounded-lg text-sm transition-all ${app.selectedTestType === key ? 'bg-accent text-white font-semibold' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}">
               ${t.icon} ${t.label.split(' ')[0]}
             </button>
           `).join('')}
@@ -690,7 +696,9 @@ export function renderFlashcard(app) {
       <!-- Card Content -->
       <div class="flex-1 flex flex-col items-center justify-start p-4 overflow-auto">
         <div class="w-full max-w-2xl">
+          <div class="${fcEnter ? 'fc-enter' : ''}">
           ${renderFlashcardContent(app, word, hasContext, ctxBefore, ctxAfter, carouselPillHtml)}
+          </div>
           
           <!-- Story + Add Sentence + Flag Buttons -->
           <div class="flex gap-2 mb-3">
@@ -708,18 +716,32 @@ export function renderFlashcard(app) {
             </button>
           </div>
           
-          <!-- Marking Buttons -->
-          <div class="bg-slate-800 rounded-xl p-3 mb-4">
-            <p class="text-slate-400 text-xs text-center mb-2">Change Rating</p>
-            <div class="flex justify-center gap-2">
-              ${Object.entries(app.markingCategories).map(([k, v]) => `
-                <button data-mark-kanji="${kanjiEsc}" data-mark-value="${marking === parseInt(k) ? 0 : parseInt(k)}" 
-                  class="w-10 h-10 rounded-xl flex items-center justify-center transition-all ${marking === parseInt(k) ? v.color + ' text-white ring-2 ring-white scale-110' : 'bg-slate-700 hover:bg-slate-600 text-slate-300'}">
-                  <span class="text-base">${v.icon}</span>
-                </button>
-              `).join('')}
+          <!-- Rating (same categories and same tap-again-to-clear behaviour as before;
+               labels and colours come from app.markingCategories) -->
+          ${(() => {
+            const current = app.markingCategories[marking];
+            const status = marking > 0 && current
+              ? `${current.icon} ${escapeHtml(current.label)} · tap it again to clear`
+              : 'Not rated yet';
+            return `
+          <div class="fc-rating rounded-2xl p-3 mb-4">
+            <div class="flex items-center justify-between mb-2 px-1">
+              <p class="text-slate-300 text-sm font-semibold">Rating</p>
+              <p class="text-slate-400 text-xs">${status}</p>
             </div>
-          </div>
+            <div class="grid grid-cols-3 gap-2">
+              ${Object.entries(app.markingCategories).filter(([k]) => parseInt(k) > 0).map(([k, v]) => {
+                const on = marking === parseInt(k);
+                return `
+                <button data-mark-kanji="${kanjiEsc}" data-mark-value="${on ? 0 : parseInt(k)}" aria-pressed="${on}"
+                  class="fc-rate rounded-xl px-1 py-2 flex flex-col items-center justify-center gap-0.5 ${on ? v.color + ' fc-rate--on' : ''}">
+                  <span class="text-lg leading-none">${v.icon}</span>
+                  <span class="text-sm font-medium leading-tight text-center">${escapeHtml(v.label)}</span>
+                </button>`;
+              }).join('')}
+            </div>
+          </div>`;
+          })()}
           
           <!-- Navigation -->
           <div class="flex gap-3">
@@ -727,13 +749,13 @@ export function renderFlashcard(app) {
             <button id="randomWordBtn" class="px-6 py-4 bg-purple-600 text-white rounded-xl hover:bg-purple-500">\uD83C\uDFB2</button>
             ${app.currentIndex >= app.studyWords.length - 1
               ? `<button id="finishStudyBtn" class="flex-1 py-4 bg-gradient-to-r from-emerald-500 to-teal-500 text-white rounded-xl font-bold hover:opacity-90">\u2714 Finish</button>`
-              : `<button id="nextWordBtn" class="flex-1 py-4 bg-emerald-600 text-white rounded-xl hover:bg-emerald-500">Next \u2192</button>`
+              : `<button id="nextWordBtn" class="flex-1 py-4 bg-accent text-white rounded-xl font-semibold hover:opacity-90">Next \u2192</button>`
             }
           </div>
           
           <!-- Progress -->
-          <div class="mt-4 bg-slate-700 rounded-full h-2 overflow-hidden">
-            <div class="bg-emerald-500 h-full transition-all" style="width: ${((app.currentIndex + 1) / app.studyWords.length) * 100}%"></div>
+          <div class="fc-progress mt-4 rounded-full h-2 overflow-hidden">
+            <div class="fc-progress__fill h-full rounded-full transition-all" style="width: ${((app.currentIndex + 1) / app.studyWords.length) * 100}%"></div>
           </div>
           
           <!-- Extra content slot (sentence panel, etc.) -->

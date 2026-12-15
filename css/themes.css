@@ -1,0 +1,141 @@
+/* JLPT Vocabulary Master - Themes
+ *
+ * Every Tailwind `slate-*` class and the custom CSS in styles.css read these
+ * variables (see the tailwind.config block in index.html), so one data-theme
+ * value on <html> recolours the whole app. Values are "R G B" triplets so
+ * Tailwind opacity modifiers like bg-slate-800/60 keep working.
+ *
+ * Classic = the original slate colours, unchanged.
+ * The chosen theme is saved per device in localStorage `app_theme` (js/theme.js).
+ */
+
+:root,
+html[data-theme="classic"] {
+  --slate-50: 248 250 252;
+  --slate-100: 241 245 249;
+  --slate-200: 226 232 240;
+  --slate-300: 203 213 225;
+  --slate-400: 148 163 184;
+  --slate-500: 100 116 139;
+  --slate-600: 71 85 105;
+  --slate-700: 51 65 85;
+  --slate-800: 30 41 59;
+  --slate-900: 15 23 42;
+  --slate-950: 2 6 23;
+  --th-accent: 5 150 105;        /* emerald-600: buttons with white text */
+  --th-accent-soft: 52 211 153;  /* emerald-400: active nav, labels */
+  --th-glow: 16 185 129;
+}
+
+/* Yoru — night indigo with a soft glow */
+html[data-theme="yoru"] {
+  --slate-50: 246 247 253;
+  --slate-100: 238 240 251;
+  --slate-200: 223 225 245;
+  --slate-300: 195 199 230;
+  --slate-400: 154 160 200;
+  --slate-500: 98 105 150;
+  --slate-600: 58 64 112;
+  --slate-700: 40 45 86;
+  --slate-800: 25 29 58;
+  --slate-900: 14 17 38;
+  --slate-950: 7 9 24;
+  --th-accent: 92 112 240;
+  --th-accent-soft: 143 162 255;
+  --th-glow: 120 140 255;
+}
+
+/* Matcha — deep green tea */
+html[data-theme="matcha"] {
+  --slate-50: 246 250 248;
+  --slate-100: 237 245 240;
+  --slate-200: 219 233 224;
+  --slate-300: 188 212 198;
+  --slate-400: 147 179 161;
+  --slate-500: 88 118 101;
+  --slate-600: 52 82 66;
+  --slate-700: 35 60 47;
+  --slate-800: 22 41 31;
+  --slate-900: 12 26 19;
+  --slate-950: 6 15 10;
+  --th-accent: 28 150 104;
+  --th-accent-soft: 74 222 160;
+  --th-glow: 52 211 153;
+}
+
+/* Soft glow behind the whole app (dark themes only) */
+html[data-theme="yoru"] body,
+html[data-theme="matcha"] body {
+  background-image: radial-gradient(120% 60% at 50% -10%, rgb(var(--th-glow) / 0.16), transparent 60%);
+  background-attachment: fixed;
+}
+
+/* ===== Study card (Goi / Kanji / Self Study flashcard) ===== */
+
+/* 14px minimum for reading text on the study screen */
+.fc-root .text-xs { font-size: 14px; line-height: 1.35; }
+.fc-root .text-\[10px\] { font-size: 12px; }
+
+/* New word slides in; reveal taps do not replay it */
+.fc-enter { animation: fcEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes fcEnter {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* Press feedback on every button in the study screen */
+.fc-root button { transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease; }
+.fc-root button:active:not(:disabled) { transform: scale(0.96); }
+
+.fc-root .sentence-box,
+.fc-root .reveal-box { box-shadow: 0 10px 30px -12px rgb(var(--th-glow) / 0.35); }
+
+/* Rating grid */
+.fc-rating { background: rgb(var(--slate-800)); border: 1px solid rgb(var(--slate-700)); }
+.fc-rate { min-height: 52px; border: 1px solid rgb(var(--slate-700)); color: rgb(var(--slate-200)); }
+/* :not() so the category colour class (bg-emerald-500 etc.) always wins when selected */
+.fc-rate:not(.fc-rate--on) { background: rgb(var(--slate-900) / 0.7); }
+.fc-rate:not(.fc-rate--on):hover { background: rgb(var(--slate-700)); }
+.fc-rate--on {
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85), 0 6px 18px -6px rgb(0 0 0 / 0.6);
+  animation: fcPop 0.22s ease-out;
+}
+@keyframes fcPop { 0% { transform: scale(0.9); } 70% { transform: scale(1.04); } 100% { transform: none; } }
+
+/* Progress bar */
+.fc-progress { background: rgb(var(--slate-700)); }
+.fc-progress__fill {
+  background: linear-gradient(90deg, rgb(var(--th-accent)), rgb(var(--th-accent-soft)));
+  box-shadow: 0 0 10px rgb(var(--th-glow) / 0.6);
+}
+
+/* Sentences bar at the bottom of the card */
+.fc-sentbar {
+  background: rgb(var(--slate-800));
+  border: 1px solid rgb(var(--slate-700));
+  color: rgb(var(--slate-200));
+}
+.fc-sentbar--has { border-color: rgb(var(--th-accent-soft) / 0.45); }
+.fc-sentbar__count { color: rgb(var(--th-accent-soft)); }
+.fc-sentbar__chev { transition: transform 0.2s ease; }
+.fc-sentbar__chev--open { transform: rotate(180deg); }
+
+/* ===== Theme picker (More sheet) ===== */
+.themepick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+.themepick__btn {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 10px 6px; border-radius: 14px; cursor: pointer;
+  background: rgb(var(--slate-900)); border: 1px solid rgb(var(--slate-700));
+  color: rgb(var(--slate-200)); font-size: 14px; font-weight: 600;
+}
+.themepick__btn--on { border-color: rgb(var(--th-accent-soft)); box-shadow: 0 0 0 1px rgb(var(--th-accent-soft)); }
+.themepick__swatch { width: 44px; height: 26px; border-radius: 8px; border: 1px solid rgb(255 255 255 / 0.15); }
+
+@media (prefers-reduced-motion: reduce) {
+  .fc-enter, .fc-rate--on, .animate-fadeIn, .animate-slideIn,
+  .moresheet__panel, .streaksheet__panel { animation: none !important; }
+  .fc-root button, .fc-sentbar__chev { transition: none !important; }
+  .fc-root button:active:not(:disabled) { transform: none; }
+}

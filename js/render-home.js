@@ -205,7 +205,7 @@ function focusHero({ mode, resume, upNext, practicedToday, metaLabel }) {
         style="--accent:${c};
                background:
                  radial-gradient(130% 90% at 82% 4%, ${c}33, transparent 60%),
-                 linear-gradient(180deg, ${c}1f, #0f172a 72%);">
+                 linear-gradient(180deg, ${c}1f, rgb(var(--slate-900)) 72%);">
         <div class="home-focus__marks" aria-hidden="true">
           <span style="color:${c};" class="home-focus__mark home-focus__mark--xl">${mode.icon}</span>
           <span style="color:${c};" class="home-focus__mark home-focus__mark--md">学</span>
