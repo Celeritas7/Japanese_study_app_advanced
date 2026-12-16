@@ -1,3 +1,4 @@
+import { ownedKey } from './owned-local-state.mjs';
 // JLPT Vocabulary Master - SRS Tab Render Functions
 
 import { LEVEL_COLORS } from './config.js';
@@ -37,7 +38,7 @@ function renderSRSSetup(app) {
         
         ${(() => {
           try {
-            const raw = localStorage.getItem('srs_session');
+            const raw = localStorage.getItem(ownedKey('srs_session', app.user?.id));
             if (!raw) return '';
             const s = JSON.parse(raw);
             const savedDate = s.savedAt?.slice(0, 10);

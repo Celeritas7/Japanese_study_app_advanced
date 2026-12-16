@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>JLPT Data Manager</title>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
   <style>
     :root {
@@ -444,7 +444,10 @@
     const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVsZ3JmdW1id2pvdmJqemppZW1zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjczNzIyNjcsImV4cCI6MjA4Mjk0ODI2N30.ix5Vh4Y3GXNbQbzVtTD_WSko0L3cr5q_eCnTuDEMh7M';
     const ADMIN_USER_ID = 'd469efb7-f9e1-4b49-8b14-75a42b4d22e0';
     
-    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    import { installEditorHold } from './js/editor-hold.mjs';
+import { createVerifiedTechnicalClient, observeVerifiedUser } from './js/technical-session.mjs';
+const { client: sb, gate: technicalSession } = createVerifiedTechnicalClient(window.supabase.createClient, SUPABASE_URL, SUPABASE_ANON_KEY, { requireMutationLease: true });
+installEditorHold(document, 'manager');
     
     // ========== STATE ==========
     // Tab groups
@@ -698,10 +701,10 @@
     }
     
     // ========== DATA LOADING ==========
-    async function loadPaginated(table, select = '*', orderCol = 'id') {
+    async function loadPaginated(table, select = '*', orderCol = 'id', scoped = sb) {
       let all = [], page = 0;
       while (true) {
-        const { data, error } = await sb.from(table).select(select).order(orderCol).range(page * 1000, (page + 1) * 1000 - 1);
+        const { data, error } = await scoped.from(table).select(select).order(orderCol).range(page * 1000, (page + 1) * 1000 - 1);
         if (error) { console.error(`Load ${table}:`, error); break; }
         if (!data?.length) break;
         all = all.concat(data);
@@ -712,21 +715,25 @@
     }
     
     async function loadAll() {
+      const lease=await technicalSession.begin();
+      const scoped=technicalSession.scope(lease);
+      const load=(table,select='*')=>loadPaginated(table,select,'id',scoped);
       state.loading = true; render();
       const [sentences, words, wordBooks, wordGroups, wordGroupMembers, storyAlerts, wordAlerts, stories, storyGroups, wordSentenceLinks, animeWords, sentenceAttempts] = await Promise.all([
-        loadPaginated('japanese_unified_sentences'),
-        loadPaginated('japanese_unified_words'),
-        loadPaginated('japanese_unified_word_books'),
-        loadPaginated('japanese_word_groups'),
-        loadPaginated('japanese_word_group_members'),
-        loadPaginated('japanese_story_alerts'),
-        loadPaginated('japanese_word_alerts'),
-        loadPaginated('japanese_kanji_stories'),
-        loadPaginated('japanese_kanji_story_groups'),
-        loadPaginated('japanese_unified_word_sentences', 'id,word_id,sentence_id,rating'),
-        loadPaginated('japanese_anime_words').catch(() => []),
-        loadPaginated('japanese_sentence_attempts').catch(() => []),
+        load('japanese_unified_sentences'),
+        load('japanese_unified_words'),
+        load('japanese_unified_word_books'),
+        load('japanese_word_groups'),
+        load('japanese_word_group_members'),
+        load('japanese_story_alerts'),
+        load('japanese_word_alerts'),
+        load('japanese_kanji_stories'),
+        load('japanese_kanji_story_groups'),
+        load('japanese_unified_word_sentences', 'id,word_id,sentence_id,rating'),
+        load('japanese_anime_words').catch(() => []),
+        load('japanese_sentence_attempts').catch(() => []),
       ]);
+      await technicalSession.assert(lease);technicalSession.release(lease);
       state.sentences = sentences;
       state.words = words;
       state.wordBooks = wordBooks;
@@ -1404,6 +1411,7 @@ Respond ONLY with a JSON array, no markdown. Each element: {"id": number, "verdi
             </div>
           </div>`;
         document.getElementById('adminLoginBtn')?.addEventListener('click', async () => {
+          technicalSession.resume();
           await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.href } });
         });
         return;
@@ -1421,7 +1429,9 @@ Respond ONLY with a JSON array, no markdown. Each element: {"id": number, "verdi
             </div>
           </div>`;
         document.getElementById('adminSignOutBtn')?.addEventListener('click', async () => {
-          await sb.auth.signOut();
+          technicalSession.pause();
+          const {error:signOutError}=await sb.auth.signOut();
+          if(signOutError)toast("Sign-out is not confirmed; retry before another account uses this page.");
           state.user = null;
           render();
         });
@@ -3409,7 +3419,9 @@ Return ONLY a JSON array, no markdown fences or explanation. Here are the senten
       
       // Admin sign out
       document.getElementById('adminSignOutBtn')?.addEventListener('click', async () => {
-        await sb.auth.signOut();
+        technicalSession.pause();
+          const {error:signOutError}=await sb.auth.signOut();
+          if(signOutError)toast("Sign-out is not confirmed; retry before another account uses this page.");
         state.user = null;
         render();
       });
@@ -4569,29 +4581,15 @@ Return ONLY a JSON array, no markdown fences or explanation. Here are the senten
       
       render(); // show "checking auth..."
       
-      // Check existing session
-      const { data: { session } } = await sb.auth.getSession();
-      if (session) {
-        state.user = session.user;
-      }
-      state.authChecked = true;
-      
-      // Listen for auth changes (handles OAuth redirect)
-      sb.auth.onAuthStateChange((event, session) => {
-        if (event === 'INITIAL_SESSION') return;
-        state.user = session?.user || null;
-        state.authChecked = true;
-        if (state.user?.id === ADMIN_USER_ID && state.words.length === 0) {
-          loadAll();
-        }
+      const observer=observeVerifiedUser(technicalSession,user=>{
+        state.user=user;state.authChecked=true;
+        if(!user){
+          for(const key of ['sentences','words','wordBooks','wordGroups','wordGroupMembers','storyAlerts','wordAlerts','stories','storyGroups','wordSentenceLinks','animeWords','sentenceAttempts'])state[key]=[];
+          state.loading=false;
+        }else if(user.id===ADMIN_USER_ID){loadAll().catch(()=>{state.loading=false;render()})}
         render();
       });
-      
-      // If already admin, load data
-      if (state.user?.id === ADMIN_USER_ID) {
-        await loadAll();
-      }
-      
+      await observer.ready;
       render();
     }
     
