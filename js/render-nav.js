@@ -60,7 +60,7 @@ export function renderBottomNav(app) {
 // app.navigateFromMore() (see PATCH.md). `tab:true` => selectTab, else
 // navigateFromHome.
 const MORE_MODES = [
-  { key: 'self',    icon: '📝', glyph: false, name: 'Self Study',    sub: 'Your saved words',     color: '#a855f7' },
+  { key: 'self',    icon: '📝', glyph: false, name: 'My topics',     sub: 'Your own word lists',  color: '#a855f7' },
   { key: 'kanji',   icon: '漢', glyph: true,  name: 'Kanji',         sub: 'Textbook kanji',       color: '#ef4444' },
   { key: 'similar', icon: '🔗', glyph: false, name: 'Word Relations', sub: 'Synonyms & variants', color: '#6366f1', tab: true },
   { key: 'stories', icon: '📖', glyph: false, name: 'Kanji Stories', sub: 'Mnemonic breakdowns',  color: '#f59e0b', tab: true },

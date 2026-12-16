@@ -286,9 +286,70 @@ html[data-theme="matcha"] .hover\:bg-blue-600:hover { background-color: rgb(var(
 .themepick__btn--on { border-color: rgb(var(--th-accent-soft)); box-shadow: 0 0 0 1px rgb(var(--th-accent-soft)); }
 .themepick__swatch { width: 44px; height: 26px; border-radius: 8px; border: 1px solid rgb(255 255 255 / 0.15); }
 
+/* ===== Goi setup + My topics (simpler Study screen) ===== */
+.goi-setup { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+.goi-step { margin: 0; font-size: 15px; font-weight: 600; color: rgb(var(--slate-400)); }
+.goi-card { background: rgb(var(--slate-800)); border: 1px solid rgb(var(--slate-700)); border-radius: 18px; }
+.goi-card--accent { border-color: rgb(var(--th-accent-soft) / 0.6); }
+.goi-tile {
+  width: 44px; height: 44px; flex: none; border-radius: 12px;
+  display: flex; align-items: center; justify-content: center; font-size: 22px;
+  background: rgb(var(--th-accent) / 0.18);
+}
+.goi-btn {
+  min-height: 44px; border-radius: 12px; font-size: 15px; font-weight: 700; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+}
+.goi-btn--primary { background: rgb(var(--th-accent)); color: #fff; border: none; }
+.goi-btn--ghost { background: transparent; color: rgb(var(--slate-200)); border: 1px solid rgb(var(--slate-600)); }
+.goi-choice {
+  min-height: 84px; padding: 12px 14px; border-radius: 16px; text-align: left; cursor: pointer;
+  background: rgb(var(--slate-800)); border: 2px solid rgb(var(--slate-700));
+}
+.goi-choice--on { border-color: rgb(var(--th-accent-soft)); background: rgb(var(--th-accent) / 0.14); }
+.goi-chip {
+  flex: 1; min-height: 44px; border-radius: 12px; font-size: 16px; font-weight: 700; cursor: pointer;
+  background: rgb(var(--slate-900)); border: 1px solid rgb(var(--slate-700)); color: rgb(var(--slate-200));
+}
+.goi-chip--on { background: rgb(var(--th-accent)); border-color: rgb(var(--th-accent)); color: #fff; }
+.goi-step-btn {
+  width: 44px; height: 44px; flex: none; border-radius: 12px; cursor: pointer;
+  font-size: 22px; font-weight: 700; line-height: 1;
+  background: rgb(var(--slate-900)); border: 1px solid rgb(var(--slate-600)); color: rgb(var(--slate-100));
+}
+.goi-step-btn:disabled { opacity: 0.35; cursor: default; }
+.goi-count {
+  width: 52px; height: 44px; flex: none; border-radius: 12px; text-align: center;
+  font-size: 18px; font-weight: 800; color: rgb(var(--slate-50));
+  background: rgb(var(--slate-900)); border: 1px solid rgb(var(--slate-700));
+  -moz-appearance: textfield;
+}
+.goi-count::-webkit-outer-spin-button, .goi-count::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.goi-count:focus { outline: 2px solid rgb(var(--th-accent-soft)); outline-offset: 1px; }
+.goi-seg {
+  min-height: 52px; border-radius: 12px; cursor: pointer; border: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  background: transparent; color: rgb(var(--slate-300));
+}
+.goi-seg--on { background: rgb(var(--th-accent)); color: #fff; font-weight: 700; }
+.goi-startbar {
+  position: sticky; z-index: 5;
+  bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+  margin-top: 16px; padding: 8px 0;
+}
+.goi-start {
+  width: 100%; min-height: 56px; border-radius: 16px; border: none; cursor: pointer;
+  font-size: 17px; font-weight: 700; color: #fff;
+  background: linear-gradient(135deg, rgb(var(--th-accent)), rgb(var(--th-accent-soft)));
+  box-shadow: 0 10px 24px -8px rgb(var(--th-glow) / 0.8);
+}
+.goi-start:disabled { background: rgb(var(--slate-700)); color: rgb(var(--slate-400)); box-shadow: none; cursor: default; }
+.goi-btn:active, .goi-choice:active, .goi-chip:active, .goi-step-btn:active:not(:disabled), .goi-seg:active, .goi-start:active:not(:disabled) { transform: scale(0.97); }
+
 @media (prefers-reduced-motion: reduce) {
   .fc-enter, .fc-rate--on, .animate-fadeIn, .animate-slideIn, .today,
   .moresheet__panel, .streaksheet__panel { animation: none !important; }
   .fc-root button, .fc-sentbar__chev, .today__ring-fill, .today__start { transition: none !important; }
   .fc-root button:active:not(:disabled), .today__start:active, .today__row:active, .today__streak:active { transform: none; }
+  .goi-btn:active, .goi-choice:active, .goi-chip:active, .goi-step-btn:active, .goi-seg:active, .goi-start:active { transform: none; }
 }
