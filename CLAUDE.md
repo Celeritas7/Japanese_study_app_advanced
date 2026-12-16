@@ -43,13 +43,16 @@ On 2026-04-26, an investigation traced "Auto sync: update files" commits in this
 | `js/events.js` | All DOM event listener wiring (called after every `app.render()`) |
 | `js/utils.js` | Shared helpers: shuffle, toast, kanji stem extraction, marking lookup |
 | `js/canvas.js` | Touch/mouse drawing canvas for kanji writing practice |
-| `js/render.js` | Goi (vocabulary) study tab — flashcards, level/week selectors |
+| `js/render.js` | Goi (vocabulary) study tab — setup screen (1 Which words, 2 How to test, sticky Start; `app.goiSource` mix/chapter), flashcards, week/day selectors, My topics (Self Study) screens |
 | `js/render-kanji.js` | Kanji textbook tab + sentence panel + add-sentence bottom sheet |
 | `js/render-srs.js` | SRS review tab — MCQ tests, writing tests, results |
 | `js/render-stories.js` | Story overlay + stories tab (kanji mnemonics) |
 | `js/render-similar.js` | Similar-looking kanji groups tab |
 | `js/render-relations.js` | Word group/relations browsing tab |
 | `css/styles.css` | Custom CSS: animations, kanji typography, scrollbar hiding |
+| `css/themes.css` | Theme colour variables (Yoru, Matcha, Classic) + study-card styles |
+| `js/theme.js` | Theme picker: saves `app_theme`, sets `<html data-theme>`, handles `[data-theme-pick]` taps |
+| `js/render-today.js` | Today card at the top of Home (goal ring, streak, due rows, Start) and the Daily goal chips in the More sheet (`[data-goal-pick]`) |
 | `data-manager.html` | Standalone admin tool (OAuth-gated, same Supabase backend) |
 
 **Target:** Keep each file under ~1,100 lines.
@@ -83,6 +86,8 @@ The app writes the following keys (all under the page origin):
 | `srs_session` | `js/app.js` | Resume state for the active SRS test session |
 | `practice_YYYY-MM-DD` | `js/app.js` | Today's practice log: studied words, study sessions, test results. Older keys auto-cleaned by `_cleanOldPracticeData` |
 | `relationsStudied` | `js/events.js`, read in `js/render-relations.js` | Set of word-group IDs the user has marked as studied. **Scheduled for migration to `japanese_group_study_log` (backlog Phase 4).** |
+| `app_theme` | `js/theme.js`, read early in `index.html` | Chosen theme (`yoru` default, `matcha`, `classic`), per device |
+| `daily_goal` | `js/render-today.js` | Words per day for the Today ring (20, 30 default, 50), per device |
 | `dm_state`, `dm_drafts` | `data-manager.html` | Admin tool: tab/filter persistence and form draft auto-save |
 
 Note: `relationsHideStudied` is a runtime UI toggle on the app instance, not a persisted key.
@@ -122,6 +127,11 @@ Note: `relationsHideStudied` is a runtime UI toggle on the app instance, not a p
 - **Every new table needs both `INSERT` and `SELECT` policies.** Missing-policy failures are silent in two ways: a missing `SELECT` policy makes reads return empty rows with no error, and a missing `INSERT`/`UPDATE` policy returns a real error that callers usually swallow. If a feature seems to "load empty for no reason" or "work without saving", check the policies first.
 
 ## Critical Patterns
+
+### Themes
+`index.html` sets `tailwind.config` so every `slate-*` shade reads a CSS variable (`--slate-800` etc., "R G B" triplets) defined per theme in `css/themes.css`. Custom CSS in `styles.css` uses the same `rgb(var(--slate-…))` values, and `accent` / `accent-soft` classes read `--th-accent` / `--th-accent-soft`. To add a theme: add a `html[data-theme="…"]` block in `themes.css`, an entry in `THEMES` in `js/theme.js`, and the key to the allow-list in the early script in `index.html`. Use slate classes (not literal hex) for new surfaces so they follow the theme. Classic keeps the original slate values. A light theme needs a pass over every screen first, because many screens put `text-white` directly on slate backgrounds.
+
+The study card's yellow `.sentence-box`, white `.reveal-box`, red `.kanji-highlight` and the blue/amber/green reading and meaning lines stay as they are in `styles.css` for Classic; the dark themes override them in `themes.css` (`--th-card-1/2`, `--th-reading`, `--th-meaning`), scoped to the two boxes so the SRS white answer box keeps its red kanji. In the dark themes `bg-blue-500/600` buttons also take `--th-accent`. The writing canvas stays white in every theme.
 
 ### IME Input Safety
 Japanese IME input breaks if the input element is destroyed during a re-render. For search inputs, only update the results container — never replace the `<input>` itself. Use surgical DOM updates:

@@ -483,14 +483,14 @@ export function renderSentencePanel(app) {
   
   return `
     <div class="mt-4">
-      <!-- Toggle Button -->
-      <button id="toggleSentencePanelBtn" class="w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-all ${
-        sentenceCount > 0 || unlinkedTotal > 0
-          ? 'bg-indigo-500/15 border border-indigo-500/30 text-indigo-400 hover:bg-indigo-500/25'
-          : 'bg-slate-700/50 border border-slate-600 text-slate-400 hover:bg-slate-700'
-      }">
-        💬 Sentences ${sentenceCount > 0 ? `(${sentenceCount} linked` : '(none linked'}${unlinkedTotal > 0 ? ` · ${unlinkedTotal} available` : ''})
-        <span class="text-xs">${isExpanded ? '▲' : '▼'}</span>
+      <!-- Toggle bar (bottom of the study card) -->
+      <button id="toggleSentencePanelBtn" aria-expanded="${isExpanded ? 'true' : 'false'}"
+        class="fc-sentbar ${sentenceCount > 0 || unlinkedTotal > 0 ? 'fc-sentbar--has' : ''} w-full min-h-[48px] px-4 py-3 rounded-2xl text-sm flex items-center justify-between gap-3 transition-all">
+        <span class="flex items-center gap-2 font-semibold min-w-0 text-left">💬 Sentences with「${escapeHtml(wordKanji)}」</span>
+        <span class="flex items-center gap-2 shrink-0">
+          <span class="fc-sentbar__count text-sm">${sentenceCount > 0 ? `${sentenceCount} linked` : 'none linked'}${unlinkedTotal > 0 ? ` · ${unlinkedTotal} to link` : ''}</span>
+          <svg class="fc-sentbar__chev ${isExpanded ? 'fc-sentbar__chev--open' : ''}" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </span>
       </button>
       
       ${isExpanded ? `

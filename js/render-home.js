@@ -15,6 +15,7 @@ import { ownedKey } from './owned-local-state.mjs';
 //                              (currentTab === 'home' && homeView === 'groups')
 
 import { escapeHtml, getMarking } from './utils.js';
+import { renderTodayCard } from './render-today.js';
 
 // ===================================================================
 // Daily streak helpers. Activity rows are [{ activity_date: 'YYYY-MM-DD', ... }].
@@ -85,7 +86,7 @@ const FOCUS_ROTATION = [
   { key: 'kanji',  icon: '漢',  glyph: true,  name: 'Kanji Practice', sub: 'Textbook kanji by chapter', cta: 'Tap to open a kanji chapter' },
   { key: 'srs',    icon: '🔁', glyph: false, name: 'SRS Review',     sub: 'Spaced-repetition quiz',    cta: 'Tap to review what is due' },
   { key: 'group',  icon: '🏷️', glyph: false, name: 'Study by Group', sub: 'Curated word sets',         cta: 'Tap to pick a group' },
-  { key: 'self',   icon: '📝', glyph: false, name: 'Self Study',     sub: 'Your saved words',          cta: 'Tap to review your words' },
+  { key: 'self',   icon: '📝', glyph: false, name: 'My topics',      sub: 'Your own word lists',       cta: 'Tap to study your topics' },
   { key: 'anime',  icon: '🎬', glyph: false, name: 'Anime Reader',   sub: 'Subtitle dictionary',       cta: 'Tap to open the reader' },
   { key: 'script', icon: '📜', glyph: false, name: 'Script Reader',  sub: 'Your imports',              cta: 'Tap to open a script' },
 ];
@@ -206,7 +207,7 @@ function focusHero({ mode, resume, upNext, practicedToday, metaLabel }) {
         style="--accent:${c};
                background:
                  radial-gradient(130% 90% at 82% 4%, ${c}33, transparent 60%),
-                 linear-gradient(180deg, ${c}1f, #0f172a 72%);">
+                 linear-gradient(180deg, ${c}1f, rgb(var(--slate-900)) 72%);">
         <div class="home-focus__marks" aria-hidden="true">
           <span style="color:${c};" class="home-focus__mark home-focus__mark--xl">${mode.icon}</span>
           <span style="color:${c};" class="home-focus__mark home-focus__mark--md">学</span>
@@ -322,17 +323,26 @@ export function renderHome(app) {
     practicedToday = data ? Object.keys(data.words || {}).length : 0;
   } catch { /* leave at 0 */ }
 
+  // The Today card carries the resume path now, so the focus hero below it
+  // always shows the day's focus (passing resume: null).
+  const today = renderTodayCard(app, {
+    meta,
+    resume,
+    practicedToday,
+    streak: computeStreak(app.dailyActivity),
+  });
+
   const hero = focusHero({
     mode: focus,
-    resume,
+    resume: null,
     upNext,
-    practicedToday,
+    practicedToday: 0, // the Today ring shows this now
     metaLabel: metaForMode(meta, focus.key),
   });
 
   // NOTE: outer <main> + headers are emitted by app.js render(); this
   // function returns only the content that lives inside <main>.
-  return `<div class="home-focus-screen">${hero}</div>`;
+  return `<div class="home-focus-screen home-focus-screen--today overflow-auto">${today}${hero}</div>`;
 }
 
 // ===================================================================

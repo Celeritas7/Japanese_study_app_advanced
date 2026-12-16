@@ -1,0 +1,355 @@
+/* JLPT Vocabulary Master - Themes
+ *
+ * Every Tailwind `slate-*` class and the custom CSS in styles.css read these
+ * variables (see the tailwind.config block in index.html), so one data-theme
+ * value on <html> recolours the whole app. Values are "R G B" triplets so
+ * Tailwind opacity modifiers like bg-slate-800/60 keep working.
+ *
+ * Classic = the original slate colours, unchanged.
+ * The chosen theme is saved per device in localStorage `app_theme` (js/theme.js).
+ */
+
+:root,
+html[data-theme="classic"] {
+  --slate-50: 248 250 252;
+  --slate-100: 241 245 249;
+  --slate-200: 226 232 240;
+  --slate-300: 203 213 225;
+  --slate-400: 148 163 184;
+  --slate-500: 100 116 139;
+  --slate-600: 71 85 105;
+  --slate-700: 51 65 85;
+  --slate-800: 30 41 59;
+  --slate-900: 15 23 42;
+  --slate-950: 2 6 23;
+  --th-accent: 5 150 105;        /* emerald-600: buttons with white text */
+  --th-accent-soft: 52 211 153;  /* emerald-400: active nav, labels */
+  --th-glow: 16 185 129;
+  --th-due: 217 119 6;           /* amber: things that are due */
+}
+
+/* Yoru — night indigo with a soft glow */
+html[data-theme="yoru"] {
+  --slate-50: 246 247 253;
+  --slate-100: 238 240 251;
+  --slate-200: 223 225 245;
+  --slate-300: 195 199 230;
+  --slate-400: 154 160 200;
+  --slate-500: 98 105 150;
+  --slate-600: 58 64 112;
+  --slate-700: 40 45 86;
+  --slate-800: 25 29 58;
+  --slate-900: 14 17 38;
+  --slate-950: 7 9 24;
+  --th-accent: 92 112 240;
+  --th-accent-soft: 143 162 255;
+  --th-glow: 120 140 255;
+  --th-due: 245 176 65;
+  /* study card */
+  --th-card-1: 36 42 92;
+  --th-card-2: 20 24 54;
+  --th-reading: 143 162 255;
+  --th-meaning: 246 200 128;
+}
+
+/* Matcha — deep green tea */
+html[data-theme="matcha"] {
+  --slate-50: 246 250 248;
+  --slate-100: 237 245 240;
+  --slate-200: 219 233 224;
+  --slate-300: 188 212 198;
+  --slate-400: 147 179 161;
+  --slate-500: 88 118 101;
+  --slate-600: 52 82 66;
+  --slate-700: 35 60 47;
+  --slate-800: 22 41 31;
+  --slate-900: 12 26 19;
+  --slate-950: 6 15 10;
+  --th-accent: 28 150 104;
+  --th-accent-soft: 74 222 160;
+  --th-glow: 52 211 153;
+  --th-due: 245 176 65;
+  /* study card */
+  --th-card-1: 26 60 44;
+  --th-card-2: 13 33 24;
+  --th-reading: 125 230 186;
+  --th-meaning: 246 206 130;
+}
+
+/* Soft glow behind the whole app (dark themes only) */
+html[data-theme="yoru"] body,
+html[data-theme="matcha"] body {
+  background-image: radial-gradient(120% 60% at 50% -10%, rgb(var(--th-glow) / 0.16), transparent 60%);
+  background-attachment: fixed;
+}
+
+/* ===== Study card (Goi / Kanji / Self Study flashcard) ===== */
+
+/* 14px minimum for reading text on the study screen */
+.fc-root .text-xs { font-size: 14px; line-height: 1.35; }
+.fc-root .text-\[10px\] { font-size: 12px; }
+
+/* New word slides in; reveal taps do not replay it */
+.fc-enter { animation: fcEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes fcEnter {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* Press feedback on every button in the study screen */
+.fc-root button { transition: transform 0.12s ease, background-color 0.15s ease, box-shadow 0.15s ease; }
+.fc-root button:active:not(:disabled) { transform: scale(0.96); }
+
+.fc-root .sentence-box,
+.fc-root .reveal-box { box-shadow: 0 10px 30px -12px rgb(var(--th-glow) / 0.35); }
+
+/* Rating grid */
+.fc-rating { background: rgb(var(--slate-800)); border: 1px solid rgb(var(--slate-700)); }
+.fc-rate { min-height: 52px; border: 1px solid rgb(var(--slate-700)); color: rgb(var(--slate-200)); }
+/* :not() so the category colour class (bg-emerald-500 etc.) always wins when selected */
+.fc-rate:not(.fc-rate--on) { background: rgb(var(--slate-900) / 0.7); }
+.fc-rate:not(.fc-rate--on):hover { background: rgb(var(--slate-700)); }
+.fc-rate--on {
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85), 0 6px 18px -6px rgb(0 0 0 / 0.6);
+  animation: fcPop 0.22s ease-out;
+}
+@keyframes fcPop { 0% { transform: scale(0.9); } 70% { transform: scale(1.04); } 100% { transform: none; } }
+
+/* Progress bar */
+.fc-progress { background: rgb(var(--slate-700)); }
+.fc-progress__fill {
+  background: linear-gradient(90deg, rgb(var(--th-accent)), rgb(var(--th-accent-soft)));
+  box-shadow: 0 0 10px rgb(var(--th-glow) / 0.6);
+}
+
+/* Sentences bar at the bottom of the card */
+.fc-sentbar {
+  background: rgb(var(--slate-800));
+  border: 1px solid rgb(var(--slate-700));
+  color: rgb(var(--slate-200));
+}
+.fc-sentbar--has { border-color: rgb(var(--th-accent-soft) / 0.45); }
+.fc-sentbar__count { color: rgb(var(--th-accent-soft)); }
+.fc-sentbar__chev { transition: transform 0.2s ease; }
+.fc-sentbar__chev--open { transform: rotate(180deg); }
+
+/* ===== Study card colours in the dark themes =====
+ * Classic keeps the original yellow card and white reveal box (styles.css).
+ * Yoru and Matcha turn both into dark surfaces in the theme colour, so the
+ * biggest thing on the screen follows the theme. The writing canvas stays
+ * white so drawing is unchanged.
+ */
+html[data-theme="yoru"] .sentence-box,
+html[data-theme="matcha"] .sentence-box {
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgb(var(--th-glow) / 0.18), transparent 65%),
+    linear-gradient(160deg, rgb(var(--th-card-1)), rgb(var(--th-card-2)));
+  border: 1.5px solid rgb(var(--th-accent-soft) / 0.35);
+}
+html[data-theme="yoru"] .reveal-box,
+html[data-theme="matcha"] .reveal-box {
+  background: rgb(var(--slate-800));
+  border: 1px solid rgb(var(--slate-700));
+}
+html[data-theme="yoru"] :is(.sentence-box, .reveal-box) .kanji-highlight,
+html[data-theme="matcha"] :is(.sentence-box, .reveal-box) .kanji-highlight {
+  color: rgb(var(--th-accent-soft));
+  text-shadow: 0 0 28px rgb(var(--th-glow) / 0.45);
+}
+html[data-theme="yoru"] :is(.sentence-box, .reveal-box) .context-text,
+html[data-theme="matcha"] :is(.sentence-box, .reveal-box) .context-text { color: rgb(var(--slate-100)); }
+html[data-theme="yoru"] .reveal-box .hint-text,
+html[data-theme="matcha"] .reveal-box .hint-text { color: rgb(var(--slate-300)); }
+/* reading and meaning lines (blue / amber / green on the light card) */
+html[data-theme="yoru"] :is(.sentence-box .text-blue-700, .reveal-box .text-blue-600),
+html[data-theme="matcha"] :is(.sentence-box .text-blue-700, .reveal-box .text-blue-600) { color: rgb(var(--th-reading)); }
+html[data-theme="yoru"] :is(.sentence-box .text-amber-800, .reveal-box .text-emerald-700),
+html[data-theme="matcha"] :is(.sentence-box .text-amber-800, .reveal-box .text-emerald-700) { color: rgb(var(--th-meaning)); }
+/* the word itself inside a tappable sentence */
+html[data-theme="yoru"] .sentence-box .tap-word--current,
+html[data-theme="matcha"] .sentence-box .tap-word--current {
+  color: rgb(var(--th-accent-soft));
+  background: rgb(var(--th-accent) / 0.2);
+}
+html[data-theme="yoru"] .sentence-box .sentence-carousel-pill,
+html[data-theme="matcha"] .sentence-box .sentence-carousel-pill {
+  background: rgb(var(--slate-950) / 0.7);
+  color: rgb(var(--slate-100));
+  border: 1px solid rgb(var(--th-accent-soft) / 0.3);
+}
+/* Story button and dice take the theme colour */
+html[data-theme="yoru"] .story-btn,
+html[data-theme="matcha"] .story-btn {
+  background: rgb(var(--th-accent) / 0.16);
+  border: 1.5px solid rgb(var(--th-accent-soft) / 0.45);
+  color: rgb(var(--th-accent-soft));
+}
+html[data-theme="yoru"] .story-btn:hover,
+html[data-theme="matcha"] .story-btn:hover { background: rgb(var(--th-accent) / 0.26); }
+html[data-theme="yoru"] .fc-root #randomWordBtn,
+html[data-theme="matcha"] .fc-root #randomWordBtn {
+  background: rgb(var(--slate-700));
+  border: 1px solid rgb(var(--slate-600));
+}
+/* Blue "selected" buttons (Review setup, Goi pickers) use the theme colour */
+html[data-theme="yoru"] .bg-blue-500,
+html[data-theme="matcha"] .bg-blue-500,
+html[data-theme="yoru"] .bg-blue-600,
+html[data-theme="matcha"] .bg-blue-600 { background-color: rgb(var(--th-accent)); }
+html[data-theme="yoru"] .hover\:bg-blue-600:hover,
+html[data-theme="matcha"] .hover\:bg-blue-600:hover { background-color: rgb(var(--th-accent-soft)); }
+
+/* ===== Today card (top of Home) ===== */
+.home-focus-screen--today { overflow-y: auto; padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+.home-focus-screen--today .home-focus-wrap { flex: none; padding-bottom: 0; }
+.home-focus-screen--today .home-focus { flex: none; min-height: 300px; }
+.today {
+  margin: 12px 12px 0;
+  padding: 18px;
+  border-radius: 24px;
+  display: flex; flex-direction: column; gap: 14px;
+  background:
+    radial-gradient(120% 80% at 85% 0%, rgb(var(--th-glow) / 0.22), transparent 60%),
+    rgb(var(--slate-800));
+  border: 1px solid rgb(var(--slate-700));
+  box-shadow: 0 14px 34px -18px rgb(var(--th-glow) / 0.5);
+  animation: fcEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.today__date { font-size: 14px; color: rgb(var(--slate-400)); }
+.today__top { display: flex; align-items: center; gap: 18px; }
+.today__ring { position: relative; width: 104px; height: 104px; flex: none; }
+.today__ring svg { transform: rotate(-90deg); }
+.today__ring-track { fill: none; stroke: rgb(var(--th-accent) / 0.2); stroke-width: 10; }
+.today__ring-fill {
+  fill: none; stroke: rgb(var(--th-accent-soft)); stroke-width: 10; stroke-linecap: round;
+  transition: stroke-dashoffset 0.6s ease;
+  filter: drop-shadow(0 0 6px rgb(var(--th-glow) / 0.6));
+}
+.today__ring-text { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.today__ring-num { font-size: 32px; font-weight: 700; line-height: 1; color: rgb(var(--slate-50)); }
+.today__ring-sub { font-size: 14px; color: rgb(var(--slate-400)); }
+.today__head { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.today__title { font-size: 18px; font-weight: 700; line-height: 1.3; color: rgb(var(--slate-50)); }
+.today__sub { font-size: 14px; color: rgb(var(--slate-400)); }
+.today__streak {
+  align-self: flex-start;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 14px; border: none; cursor: pointer;
+  background: rgb(var(--th-due) / 0.16); color: rgb(var(--th-due));
+  font-size: 14px; font-weight: 700;
+}
+.today__rows { display: flex; flex-direction: column; }
+.today__row {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 44px; padding: 0 4px;
+  border: none; border-top: 1px solid rgb(var(--slate-700)); background: transparent;
+  color: rgb(var(--slate-200)); font-size: 15px; text-align: left; cursor: pointer;
+}
+.today__row:first-child { border-top: none; }
+.today__dot { width: 10px; height: 10px; border-radius: 5px; flex: none; }
+.today__dot--due { background: rgb(var(--th-due)); }
+.today__dot--main { background: rgb(var(--th-accent-soft)); }
+.today__dot--dim { background: rgb(var(--slate-500)); }
+.today__row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today__row-value { font-weight: 700; color: rgb(var(--slate-100)); }
+.today__row-value--due { color: rgb(var(--th-due)); }
+.today__row-chev { display: flex; color: rgb(var(--slate-500)); }
+.today__start {
+  min-height: 54px; border-radius: 14px; border: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: 17px; font-weight: 700; color: #fff;
+  background: linear-gradient(135deg, rgb(var(--th-accent)), rgb(var(--th-accent-soft)));
+  box-shadow: 0 10px 24px -10px rgb(var(--th-glow) / 0.8);
+  transition: transform 0.12s ease;
+}
+.today__start:active, .today__row:active, .today__streak:active { transform: scale(0.97); }
+
+/* ===== Daily goal chips (More sheet) ===== */
+.goalpick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+.goalpick__btn {
+  min-height: 44px; border-radius: 12px; cursor: pointer;
+  background: rgb(var(--slate-900)); border: 1px solid rgb(var(--slate-700));
+  color: rgb(var(--slate-200)); font-size: 14px; font-weight: 600;
+}
+.goalpick__btn--on { background: rgb(var(--th-accent)); border-color: rgb(var(--th-accent)); color: #fff; }
+
+/* ===== Theme picker (More sheet) ===== */
+.themepick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+.themepick__btn {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 10px 6px; border-radius: 14px; cursor: pointer;
+  background: rgb(var(--slate-900)); border: 1px solid rgb(var(--slate-700));
+  color: rgb(var(--slate-200)); font-size: 14px; font-weight: 600;
+}
+.themepick__btn--on { border-color: rgb(var(--th-accent-soft)); box-shadow: 0 0 0 1px rgb(var(--th-accent-soft)); }
+.themepick__swatch { width: 44px; height: 26px; border-radius: 8px; border: 1px solid rgb(255 255 255 / 0.15); }
+
+/* ===== Goi setup + My topics (simpler Study screen) ===== */
+.goi-setup { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+.goi-step { margin: 0; font-size: 15px; font-weight: 600; color: rgb(var(--slate-400)); }
+.goi-card { background: rgb(var(--slate-800)); border: 1px solid rgb(var(--slate-700)); border-radius: 18px; }
+.goi-card--accent { border-color: rgb(var(--th-accent-soft) / 0.6); }
+.goi-tile {
+  width: 44px; height: 44px; flex: none; border-radius: 12px;
+  display: flex; align-items: center; justify-content: center; font-size: 22px;
+  background: rgb(var(--th-accent) / 0.18);
+}
+.goi-btn {
+  min-height: 44px; border-radius: 12px; font-size: 15px; font-weight: 700; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+}
+.goi-btn--primary { background: rgb(var(--th-accent)); color: #fff; border: none; }
+.goi-btn--ghost { background: transparent; color: rgb(var(--slate-200)); border: 1px solid rgb(var(--slate-600)); }
+.goi-choice {
+  min-height: 84px; padding: 12px 14px; border-radius: 16px; text-align: left; cursor: pointer;
+  background: rgb(var(--slate-800)); border: 2px solid rgb(var(--slate-700));
+}
+.goi-choice--on { border-color: rgb(var(--th-accent-soft)); background: rgb(var(--th-accent) / 0.14); }
+.goi-chip {
+  flex: 1; min-height: 44px; border-radius: 12px; font-size: 16px; font-weight: 700; cursor: pointer;
+  background: rgb(var(--slate-900)); border: 1px solid rgb(var(--slate-700)); color: rgb(var(--slate-200));
+}
+.goi-chip--on { background: rgb(var(--th-accent)); border-color: rgb(var(--th-accent)); color: #fff; }
+.goi-step-btn {
+  width: 44px; height: 44px; flex: none; border-radius: 12px; cursor: pointer;
+  font-size: 22px; font-weight: 700; line-height: 1;
+  background: rgb(var(--slate-900)); border: 1px solid rgb(var(--slate-600)); color: rgb(var(--slate-100));
+}
+.goi-step-btn:disabled { opacity: 0.35; cursor: default; }
+.goi-count {
+  width: 52px; height: 44px; flex: none; border-radius: 12px; text-align: center;
+  font-size: 18px; font-weight: 800; color: rgb(var(--slate-50));
+  background: rgb(var(--slate-900)); border: 1px solid rgb(var(--slate-700));
+  -moz-appearance: textfield;
+}
+.goi-count::-webkit-outer-spin-button, .goi-count::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.goi-count:focus { outline: 2px solid rgb(var(--th-accent-soft)); outline-offset: 1px; }
+.goi-seg {
+  min-height: 52px; border-radius: 12px; cursor: pointer; border: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  background: transparent; color: rgb(var(--slate-300));
+}
+.goi-seg--on { background: rgb(var(--th-accent)); color: #fff; font-weight: 700; }
+.goi-startbar {
+  position: sticky; z-index: 5;
+  bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+  margin-top: 16px; padding: 8px 0;
+}
+.goi-start {
+  width: 100%; min-height: 56px; border-radius: 16px; border: none; cursor: pointer;
+  font-size: 17px; font-weight: 700; color: #fff;
+  background: linear-gradient(135deg, rgb(var(--th-accent)), rgb(var(--th-accent-soft)));
+  box-shadow: 0 10px 24px -8px rgb(var(--th-glow) / 0.8);
+}
+.goi-start:disabled { background: rgb(var(--slate-700)); color: rgb(var(--slate-400)); box-shadow: none; cursor: default; }
+.goi-btn:active, .goi-choice:active, .goi-chip:active, .goi-step-btn:active:not(:disabled), .goi-seg:active, .goi-start:active:not(:disabled) { transform: scale(0.97); }
+
+@media (prefers-reduced-motion: reduce) {
+  .fc-enter, .fc-rate--on, .animate-fadeIn, .animate-slideIn, .today,
+  .moresheet__panel, .streaksheet__panel { animation: none !important; }
+  .fc-root button, .fc-sentbar__chev, .today__ring-fill, .today__start { transition: none !important; }
+  .fc-root button:active:not(:disabled), .today__start:active, .today__row:active, .today__streak:active { transform: none; }
+  .goi-btn:active, .goi-choice:active, .goi-chip:active, .goi-step-btn:active, .goi-seg:active, .goi-start:active { transform: none; }
+}
