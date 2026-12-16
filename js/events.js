@@ -4,6 +4,7 @@ import { initCanvas, clearCanvas } from './canvas.js';
 import { renderStorySearchResults } from './render-stories.js';
 import { DEFAULT_SRS_INTERVALS } from './config.js';
 import { setGroupStudied } from './data.js';
+import { goiStartLabel, goiTotal } from './render.js';
 
 // Helper: attach listeners to story search results (after surgical update)
 function attachStoryResultListeners(app) {
@@ -156,6 +157,35 @@ export function attachEventListeners(app) {
     });
   });
 
+  // Goi setup: which words (mix from levels, or one chapter)
+  document.querySelectorAll('[data-goi-source]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      app.goiSource = btn.dataset.goiSource === 'chapter' ? 'chapter' : 'mix';
+      app.render();
+    });
+  });
+
+  // Goi setup: − / + per level, in steps of 5 (snaps to the next multiple of 5)
+  document.querySelectorAll('[data-study-step]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const level = btn.dataset.studyStep;
+      const step = parseInt(btn.dataset.step) || 0;
+      const max = app.vocabulary.filter(v => v.level === level).length;
+      const cur = parseInt(app.studyLevelCounts[level]) || 0;
+      const next = step > 0 ? Math.floor(cur / 5) * 5 + 5 : Math.ceil(cur / 5) * 5 - 5;
+      app.studyLevelCounts[level] = Math.max(0, Math.min(max, next));
+      app.render();
+    });
+  });
+
+  // Topics: one-tap Study (Study tab, My topics, Today card)
+  document.querySelectorAll('[data-topic-study]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      app.startTopic(btn.dataset.topicStudy);
+    });
+  });
+
   // Study per-level chips (Custom mode)
   document.querySelectorAll('[data-study-level-chip]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -172,6 +202,11 @@ export function attachEventListeners(app) {
   ['N1', 'N2', 'N3'].forEach(level => {
     document.getElementById(`studyLevel${level}`)?.addEventListener('input', (e) => {
       app.studyLevelCounts[level] = parseInt(e.target.value) || 0;
+      // Update only the Start label so typing in the box is never interrupted.
+      const label = document.querySelector('[data-goi-start-label]');
+      const btn = document.getElementById('startStudyQuickBtn');
+      if (label) label.textContent = goiStartLabel(app);
+      if (btn) btn.disabled = goiTotal(app) === 0;
     });
   });
 

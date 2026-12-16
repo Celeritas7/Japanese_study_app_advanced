@@ -263,7 +263,7 @@ export function renderStudySubTabs(currentSubTab) {
   const subTabs = [
     { id: 'goi', label: 'Goi' },
     { id: 'kanji', label: 'Kanji' },
-    { id: 'self_study', label: 'Self Study' }
+    { id: 'self_study', label: 'My topics' }
   ];
   
   return `
@@ -281,135 +281,163 @@ export function renderStudySubTabs(currentSubTab) {
 
 // ===== LEVEL SELECTOR =====
 
-export function renderLevelSelector(app) {
-  const levels = [
-    { id: 'N1', bg: 'bg-rose-500', chipBg: 'bg-rose-100 text-rose-700', border: 'border-rose-400', words: app.vocabulary.filter(v => v.level === 'N1').length },
-    { id: 'N2', bg: 'bg-amber-500', chipBg: 'bg-amber-100 text-amber-700', border: 'border-amber-400', words: app.vocabulary.filter(v => v.level === 'N2').length },
-    { id: 'N3', bg: 'bg-emerald-500', chipBg: 'bg-emerald-100 text-emerald-700', border: 'border-emerald-400', words: app.vocabulary.filter(v => v.level === 'N3').length },
-  ];
-  const isAll = app.studyMode === 'all';
-  const total = Object.values(app.studyLevelCounts).reduce((a, b) => a + b, 0);
-  const presets = [5, 10, 15, 20, 30];
-  
+// Goi setup: two plain questions (which words, how to test) and one Start
+// bar that stays on screen. "Mix from levels" replaces the old All Equal /
+// Custom toggle: the preset chips set every level at once and each level row
+// has − / + plus its own number box, so both old modes still work. "One
+// chapter" sends you to the same week/day picker as before (data-level).
+// Every hook the events code uses is kept: data-study-preset,
+// #studyLevelN1..N3, #startStudyQuickBtn, data-test-type, data-level,
+// #resumeStudyBtn, #discardStudyBtn.
+const GOI_LEVELS = [
+  { id: 'N1', bg: 'bg-rose-500' },
+  { id: 'N2', bg: 'bg-amber-500' },
+  { id: 'N3', bg: 'bg-emerald-500' },
+];
+const GOI_PRESETS = [5, 10, 15, 20, 30];
+
+export function goiTotal(app) {
+  return Object.values(app.studyLevelCounts).reduce((a, b) => a + (parseInt(b) || 0), 0);
+}
+
+export function goiStartLabel(app) {
+  const total = goiTotal(app);
+  const test = (TEST_TYPES[app.selectedTestType]?.label || '').split(' ')[0];
+  return total > 0 ? `Start · ${total} words · ${test}` : 'Add some words first';
+}
+
+function renderResumeCard(app) {
+  try {
+    const raw = localStorage.getItem('study_session');
+    if (!raw) return '';
+    const s = JSON.parse(raw);
+    const savedDate = s.savedAt?.slice(0, 10);
+    const today = new Date().toISOString().slice(0, 10);
+    if (savedDate !== today || !s.words?.length) return '';
+    const isResults = s.view === 'results';
+    const progress = (s.currentIndex || 0) + 1;
+    const total = s.words.length;
+    return `
+      <div class="goi-card goi-card--accent p-4 mb-5 flex items-center gap-3">
+        <div class="flex-1 min-w-0">
+          <div class="text-white font-bold">${isResults ? 'Session finished' : 'Carry on where you stopped'}</div>
+          <div class="text-slate-400 text-sm">${isResults ? total + ' words reviewed' : progress + ' of ' + total + ' words'}</div>
+        </div>
+        <button id="resumeStudyBtn" class="goi-btn goi-btn--primary px-4">${isResults ? 'See results' : 'Resume'}</button>
+        <button id="discardStudyBtn" class="goi-btn goi-btn--ghost w-11" aria-label="Discard the saved session">✕</button>
+      </div>`;
+  } catch { return ''; }
+}
+
+// Your own topics, shown on the Study tab's first screen so they are never
+// more than one tap away. Hidden when you have none.
+function renderTopicStrip(app) {
+  const topics = app.selfStudyTopics || [];
+  if (!topics.length) return '';
   return `
-    <div class="p-4 animate-fadeIn flex-1 overflow-auto">
+    <div class="mb-5">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="goi-step">My topics</h3>
+        <button data-study-subtab="self_study" class="text-sm text-slate-400 px-2 py-1">See all</button>
+      </div>
+      <div class="goi-card overflow-hidden">
+        ${topics.map((t, i) => {
+          const n = (app.selfStudyWords || []).filter(w => w.topic_id === t.id).length;
+          return `
+            <div class="flex items-center gap-3 px-4 py-3 ${i ? 'border-t border-slate-700' : ''}">
+              <span class="goi-tile">${escapeHtml(t.topic_icon || '📚')}</span>
+              <span class="flex-1 min-w-0">
+                <span class="block text-white font-bold truncate">${escapeHtml(t.topic_name)}</span>
+                <span class="block text-slate-400 text-sm">${n} words</span>
+              </span>
+              ${n ? `<button data-topic-study="${escapeHtml(String(t.id))}" class="goi-btn goi-btn--primary px-4">Study</button>` : ''}
+            </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+export function renderLevelSelector(app) {
+  const levels = GOI_LEVELS.map(l => ({ ...l, words: app.vocabulary.filter(v => v.level === l.id).length }));
+  const isMix = app.goiSource !== 'chapter';
+  const counts = app.studyLevelCounts;
+  const allSame = counts.N1 === counts.N2 && counts.N2 === counts.N3 ? counts.N1 : null;
+  const total = goiTotal(app);
+  const test = TEST_TYPES[app.selectedTestType] || TEST_TYPES.kanji;
+
+  const sourceCard = (id, title, sub) => `
+    <button data-goi-source="${id}" aria-pressed="${(id === 'mix') === isMix}" class="goi-choice ${(id === 'mix') === isMix ? 'goi-choice--on' : ''}">
+      <span class="block font-bold text-white">${title}</span>
+      <span class="block text-sm text-slate-400 mt-1">${sub}</span>
+    </button>`;
+
+  return `
+    <div class="goi-setup p-4 animate-fadeIn flex-1 overflow-auto">
       <div class="max-w-md mx-auto">
-        
-        <!-- Resume Banner -->
-        ${(() => {
-          try {
-            const raw = localStorage.getItem('study_session');
-            if (!raw) return '';
-            const s = JSON.parse(raw);
-            const savedDate = s.savedAt?.slice(0, 10);
-            const today = new Date().toISOString().slice(0, 10);
-            if (savedDate !== today || !s.words?.length) return '';
-            const isResults = s.view === 'results';
-            const progress = (s.currentIndex || 0) + 1;
-            const total = s.words.length;
-            return `
-              <div class="bg-gradient-to-r ${isResults ? 'from-emerald-500/10 to-teal-500/10 border-emerald-500/30' : 'from-purple-500/10 to-blue-500/10 border-purple-500/30'} border rounded-xl p-4 mb-4">
-                <div class="flex items-center justify-between mb-2">
-                  <div class="${isResults ? 'text-emerald-400' : 'text-purple-400'} text-sm font-bold">${isResults ? '\u2714 Session Complete' : '\u23F5 Study in Progress'}</div>
-                  <div class="text-slate-400 text-xs">${isResults ? total + ' words reviewed' : progress + '/' + total}</div>
-                </div>
-                <div class="w-full bg-slate-700 rounded-full h-1.5 mb-3">
-                  <div class="${isResults ? 'bg-emerald-400' : 'bg-purple-400'} rounded-full h-1.5" style="width:${Math.round(progress/total*100)}%"></div>
-                </div>
-                <div class="flex gap-2">
-                  <button id="resumeStudyBtn" class="flex-1 py-2.5 rounded-lg font-bold text-sm ${isResults ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-purple-500 hover:bg-purple-600'} text-white transition-all">${isResults ? '\uD83D\uDCCA View Results' : '\u25B6 Resume'}</button>
-                  <button id="discardStudyBtn" class="py-2.5 px-4 rounded-lg text-sm bg-slate-700 text-slate-400 hover:bg-slate-600 transition-all">\u2715</button>
-                </div>
-              </div>`;
-          } catch { return ''; }
-        })()}
-        
-        <!-- Test Type -->
-        <div class="bg-slate-800 rounded-xl p-4 mb-4">
-          <h3 class="text-sm text-slate-400 mb-3">Test Type</h3>
-          <div class="grid grid-cols-3 gap-2">
-            ${Object.entries(TEST_TYPES).map(([key, t]) => `
-              <button data-test-type="${key}" class="p-3 rounded-xl text-center transition-all ${app.selectedTestType === key ? 'bg-blue-500 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'}">
-                <span class="text-xl block mb-1">${t.icon}</span>
-                <span class="text-xs">${t.label.split(' ')[0]}</span>
-              </button>
-            `).join('')}
-          </div>
+        ${renderResumeCard(app)}
+        ${renderTopicStrip(app)}
+
+        <h3 class="goi-step mb-2">1 · Which words?</h3>
+        <div class="grid grid-cols-2 gap-2 mb-3">
+          ${sourceCard('mix', 'Mix from levels', 'Random words from N1, N2 and N3')}
+          ${sourceCard('chapter', 'One chapter', 'A week and day from the book')}
         </div>
-        
-        <!-- Mode Toggle -->
-        <div class="bg-slate-800 rounded-2xl p-1.5 flex gap-1.5 mb-4">
-          <button data-study-mode="all" class="flex-1 py-3 rounded-xl font-bold text-sm transition-all ${isAll ? 'bg-blue-500 text-white shadow-lg' : 'text-slate-400 hover:text-white'}">
-            \u26A1 All Equal
-          </button>
-          <button data-study-mode="custom" class="flex-1 py-3 rounded-xl font-bold text-sm transition-all ${!isAll ? 'bg-blue-500 text-white shadow-lg' : 'text-slate-400 hover:text-white'}">
-            \uD83C\uDFDB Custom
-          </button>
-        </div>
-        
-        ${isAll ? `
-        <!-- ALL MODE: Preset Chips -->
-        <div class="bg-slate-800 rounded-xl p-3 mb-3">
-          <div class="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-2">Words per level</div>
-          <div class="flex gap-2">
-            ${presets.map(n => `
-              <button data-study-preset="${n}" class="flex-1 py-2.5 rounded-xl font-bold text-base transition-all ${
-                app.studyPreset === n 
-                  ? 'bg-blue-500 text-white shadow-lg ring-2 ring-blue-400' 
-                  : 'bg-slate-900 text-slate-300 border border-slate-700 hover:border-slate-500'
-              }">${n}</button>
-            `).join('')}
-          </div>
-        </div>
-        ` : ''}
-        
-        <!-- Level Cards -->
-        <div class="space-y-2.5 mb-4">
-          ${levels.map(l => `
-            <div class="bg-slate-800 rounded-xl p-3.5 flex items-center gap-3 border border-slate-700">
-              <div class="w-12 h-12 ${l.bg} rounded-xl flex items-center justify-center text-white font-extrabold text-base flex-shrink-0 shadow-lg">${l.id}</div>
-              <div class="flex-1">
-                <div class="text-white font-bold text-base">JLPT ${l.id}</div>
-                <div class="text-slate-500 text-xs">${l.words} words</div>
-              </div>
-              ${isAll ? `
-                <div class="bg-slate-900 rounded-xl px-4 py-2.5 min-w-[52px] text-center">
-                  <span class="text-white font-extrabold text-xl">${app.studyLevelCounts[l.id]}</span>
-                </div>
-              ` : `
-                <div class="flex flex-col items-end gap-1.5">
-                  <div class="flex gap-1">
-                    ${[0, 5, 10, 15, 20].map(n => `
-                      <button data-study-level-chip="${l.id}" data-study-level-val="${n}" class="w-7 h-6 rounded-md font-bold text-xs transition-all ${
-                        app.studyLevelCounts[l.id] === n ? l.bg + ' text-white' : 'bg-slate-700 text-slate-400 hover:bg-slate-600'
-                      }">${n}</button>
-                    `).join('')}
-                  </div>
-                  <input type="number" id="studyLevel${l.id}" min="0" max="${l.words}" value="${app.studyLevelCounts[l.id]}" 
-                    class="w-16 p-1.5 rounded-lg border-2 ${l.border} bg-slate-900 text-white font-extrabold text-lg text-center focus:outline-none">
-                </div>
-              `}
+
+        ${isMix ? `
+          <div class="goi-card p-3 mb-2">
+            <div class="text-slate-400 text-sm mb-2">Same for every level</div>
+            <div class="flex gap-2">
+              ${GOI_PRESETS.map(n => `
+                <button data-study-preset="${n}" aria-pressed="${allSame === n}" class="goi-chip ${allSame === n ? 'goi-chip--on' : ''}">${n}</button>
+              `).join('')}
             </div>
+          </div>
+          <div class="goi-card overflow-hidden mb-5">
+            ${levels.map((l, i) => {
+              const c = parseInt(counts[l.id]) || 0;
+              return `
+                <div class="flex items-center gap-3 px-3 py-3 ${i ? 'border-t border-slate-700' : ''}">
+                  <span class="w-11 h-11 ${l.bg} rounded-xl flex items-center justify-center text-white font-extrabold flex-shrink-0">${l.id}</span>
+                  <span class="flex-1 min-w-0">
+                    <span class="block text-white font-bold">JLPT ${l.id}</span>
+                    <span class="block text-slate-400 text-sm">${c ? l.words + ' words' : 'Off · tap + to include'}</span>
+                  </span>
+                  <button data-study-step="${l.id}" data-step="-5" class="goi-step-btn" aria-label="Fewer ${l.id} words" ${c <= 0 ? 'disabled' : ''}>−</button>
+                  <input type="number" inputmode="numeric" id="studyLevel${l.id}" min="0" max="${l.words}" value="${c}"
+                    class="goi-count" aria-label="${l.id} words">
+                  <button data-study-step="${l.id}" data-step="5" class="goi-step-btn" aria-label="More ${l.id} words" ${c >= l.words ? 'disabled' : ''}>+</button>
+                </div>`;
+            }).join('')}
+          </div>
+        ` : `
+          <div class="goi-card p-4 mb-5">
+            <div class="text-slate-400 text-sm mb-3">Pick a level. Next you choose the week and day.</div>
+            <div class="grid grid-cols-3 gap-2">
+              ${levels.map(l => `
+                <button data-level="${l.id}" class="py-3 rounded-xl ${l.bg} text-white font-bold">${l.id}</button>
+              `).join('')}
+            </div>
+          </div>
+        `}
+
+        <h3 class="goi-step mb-2">2 · How to test them?</h3>
+        <div class="goi-card p-1.5 grid grid-cols-3 gap-1.5 mb-2" role="group" aria-label="Test type">
+          ${Object.entries(TEST_TYPES).map(([key, t]) => `
+            <button data-test-type="${key}" aria-pressed="${app.selectedTestType === key}" class="goi-seg ${app.selectedTestType === key ? 'goi-seg--on' : ''}">
+              <span class="text-lg leading-none">${t.icon}</span>
+              <span class="text-sm">${t.label.split(' ')[0]}</span>
+            </button>
           `).join('')}
         </div>
-        
-        <!-- Start Button -->
-        <button id="startStudyQuickBtn" class="w-full py-4 rounded-xl font-bold text-lg transition-all flex items-center justify-center gap-2 ${
-          total === 0 ? 'bg-slate-700 text-slate-500 cursor-not-allowed' : 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white hover:opacity-90 shadow-lg'
-        }" ${total === 0 ? 'disabled' : ''}>
-          \u25B6 Start Study
-          <span class="bg-white/20 rounded-lg px-2.5 py-0.5 text-sm">${total} words</span>
-        </button>
-        
-        <!-- Browse by Chapter link -->
-        <div class="text-center mt-4">
-          <p class="text-slate-500 text-xs mb-2">Or browse by chapter:</p>
-          <div class="flex gap-2 justify-center">
-            ${levels.map(l => `
-              <button data-level="${l.id}" class="px-4 py-2 rounded-lg ${l.bg} text-white text-sm font-bold hover:opacity-80 transition-all">${l.id}</button>
-            `).join('')}
+        <p class="text-slate-400 text-sm mb-1">${escapeHtml(test.desc)}. You can switch this during the session too.</p>
+
+        ${isMix ? `
+          <div class="goi-startbar">
+            <button id="startStudyQuickBtn" class="goi-start" ${total === 0 ? 'disabled' : ''}>
+              <span data-goi-start-label>${goiStartLabel(app)}</span>
+            </button>
           </div>
-        </div>
+        ` : ''}
       </div>
     </div>
   `;
@@ -1039,41 +1067,37 @@ export function renderKanjiPlaceholder() {
 
 export function renderSelfStudyTopics(app) {
   return `
-    <div class="flex-1 overflow-auto hide-scrollbar p-4">
-      <div class="max-w-md mx-auto pt-4 animate-fadeIn">
-        <div class="flex items-center justify-between mb-6">
+    <div class="flex-1 overflow-auto hide-scrollbar p-4 goi-setup">
+      <div class="max-w-md mx-auto pt-2 animate-fadeIn">
+        <div class="flex items-center justify-between mb-5">
           <div>
-            <h1 class="text-xl font-bold text-white">My Topics</h1>
-            <p class="text-slate-400 text-sm">Custom vocabulary collections</p>
+            <h1 class="text-xl font-bold text-white">My topics</h1>
+            <p class="text-slate-400 text-sm">Your own word lists</p>
           </div>
-          <button id="addTopicBtn" class="bg-emerald-500 text-white px-4 py-2 rounded-lg font-medium hover:bg-emerald-600 flex items-center gap-2">
-            <span>+</span> Add Topic
-          </button>
+          <button id="addTopicBtn" class="goi-btn goi-btn--primary px-4">+ Add topic</button>
         </div>
-        
+
         ${app.selfStudyTopics.length === 0 ? `
           <div class="text-center py-12">
             <div class="text-6xl mb-4">📝</div>
-            <p class="text-slate-400 mb-2">No topics yet</p>
-            <p class="text-slate-500 text-sm">Create your first topic to start adding vocabulary!</p>
+            <p class="text-slate-300 mb-2">No topics yet</p>
+            <p class="text-slate-400 text-sm">Make a topic for words from work or anything else you want to learn.</p>
           </div>
         ` : `
-          <div class="space-y-3">
-            ${app.selfStudyTopics.map(topic => {
+          <div class="goi-card overflow-hidden">
+            ${app.selfStudyTopics.map((topic, i) => {
               const wordCount = app.selfStudyWords.filter(w => w.topic_id === topic.id).length;
               return `
-                <button data-topic-id="${topic.id}" class="w-full p-4 bg-white rounded-2xl shadow-lg hover:shadow-xl transition-all text-left group">
-                  <div class="flex items-center justify-between">
-                    <div class="flex items-center gap-4">
-                      <div class="w-12 h-12 bg-blue-500 rounded-xl flex items-center justify-center text-2xl">${topic.topic_icon || '📚'}</div>
-                      <div>
-                        <h3 class="text-base font-bold text-gray-800">${topic.topic_name}</h3>
-                        <p class="text-gray-500 text-sm">${wordCount} words</p>
-                      </div>
-                    </div>
-                    <span class="text-xl text-gray-400 group-hover:translate-x-1 transition-transform">→</span>
-                  </div>
-                </button>
+                <div class="flex items-center gap-3 px-3 py-3 ${i ? 'border-t border-slate-700' : ''}">
+                  <button data-topic-id="${topic.id}" class="flex-1 min-w-0 flex items-center gap-3 text-left" aria-label="Open ${escapeHtml(topic.topic_name)}">
+                    <span class="goi-tile">${escapeHtml(topic.topic_icon || '📚')}</span>
+                    <span class="min-w-0">
+                      <span class="block text-white font-bold truncate">${escapeHtml(topic.topic_name)}</span>
+                      <span class="block text-slate-400 text-sm">${wordCount} words · tap to see them</span>
+                    </span>
+                  </button>
+                  ${wordCount ? `<button data-topic-study="${escapeHtml(String(topic.id))}" class="goi-btn goi-btn--primary px-4">Study</button>` : ''}
+                </div>
               `;
             }).join('')}
           </div>
@@ -1091,16 +1115,16 @@ export function renderSelfStudyWordList(app) {
       <div class="bg-slate-800 p-4">
         <div class="flex items-center gap-3 mb-4">
           <button id="backToTopicsBtn" class="text-white hover:bg-slate-700 p-2 rounded-lg">← Back</button>
-          <div class="w-10 h-10 bg-blue-500 rounded-xl flex items-center justify-center text-xl">${app.selectedTopic.topic_icon || '📚'}</div>
+          <div class="goi-tile">${escapeHtml(app.selectedTopic.topic_icon || '📚')}</div>
           <div>
-            <h2 class="text-white font-bold">${app.selectedTopic.topic_name}</h2>
+            <h2 class="text-white font-bold">${escapeHtml(app.selectedTopic.topic_name)}</h2>
             <p class="text-slate-400 text-sm">${words.length} words</p>
           </div>
         </div>
         
         <div class="flex gap-2">
-          <button id="addWordBtn" class="flex-1 py-2 bg-emerald-500 text-white rounded-lg font-medium hover:bg-emerald-600">+ Add Word</button>
-          ${words.length > 0 ? `<button id="startSelfStudyBtn" class="flex-1 py-2 bg-blue-500 text-white rounded-lg font-medium hover:bg-blue-600">▶ Study</button>` : ''}
+          ${words.length > 0 ? `<button id="startSelfStudyBtn" class="goi-btn goi-btn--primary flex-1">▶ Study these words</button>` : ''}
+          <button id="addWordBtn" class="goi-btn goi-btn--ghost flex-1">+ Add a word</button>
         </div>
       </div>
       
@@ -1114,14 +1138,14 @@ export function renderSelfStudyWordList(app) {
         ` : `
           <div class="space-y-2">
             ${words.map(w => `
-              <div class="bg-white rounded-xl p-4 shadow border-l-4 border-blue-400">
+              <div class="goi-card p-4">
                 <div class="flex items-center justify-between">
                   <div class="flex-1">
                     <div class="flex items-center gap-2 mb-1">
-                      <span class="text-xl font-bold text-gray-800">${w.kanji}</span>
-                      <span class="text-gray-500">${w.hiragana || ''}</span>
+                      <span class="text-xl font-bold text-white">${escapeHtml(w.kanji || '')}</span>
+                      <span class="text-slate-400">${escapeHtml(w.hiragana || '')}</span>
                     </div>
-                    <p class="text-sm text-gray-600">${w.meaning_en || ''}</p>
+                    <p class="text-sm text-slate-300">${escapeHtml(w.meaning_en || '')}</p>
                   </div>
                 </div>
               </div>

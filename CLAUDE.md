@@ -43,7 +43,7 @@ On 2026-04-26, an investigation traced "Auto sync: update files" commits in this
 | `js/events.js` | All DOM event listener wiring (called after every `app.render()`) |
 | `js/utils.js` | Shared helpers: shuffle, toast, kanji stem extraction, marking lookup |
 | `js/canvas.js` | Touch/mouse drawing canvas for kanji writing practice |
-| `js/render.js` | Goi (vocabulary) study tab — flashcards, level/week selectors |
+| `js/render.js` | Goi (vocabulary) study tab — setup screen (1 Which words, 2 How to test, sticky Start; `app.goiSource` mix/chapter), flashcards, week/day selectors, My topics (Self Study) screens |
 | `js/render-kanji.js` | Kanji textbook tab + sentence panel + add-sentence bottom sheet |
 | `js/render-srs.js` | SRS review tab — MCQ tests, writing tests, results |
 | `js/render-stories.js` | Story overlay + stories tab (kanji mnemonics) |

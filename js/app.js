@@ -120,7 +120,8 @@ class JLPTStudyApp {
     this.selectedTopic = null;
 
     // Study level selector
-    this.studyMode = 'all'; // 'all' or 'custom'
+    this.studyMode = 'all'; // 'all' or 'custom' (kept for old sessions; the setup screen no longer shows it)
+    this.goiSource = 'mix'; // Goi setup: 'mix' (from levels) or 'chapter' (week/day picker)
     this.studyPreset = 10;
     this.studyLevelCounts = { N1: 10, N2: 10, N3: 10 };
 
@@ -587,6 +588,16 @@ class JLPTStudyApp {
     this.selectedCategory = null;
     this.studyView = 'weekday';
     this.render();
+  }
+
+  // One-tap study of a topic from the Study tab or the Today card.
+  startTopic(topicId) {
+    const topic = (this.selfStudyTopics || []).find(t => String(t.id) === String(topicId));
+    if (!topic) return;
+    this.currentTab = 'study';
+    this.studySubTab = 'self_study';
+    this.selectedTopic = topic;
+    this.startSelfStudy();
   }
 
   selectTopic(topicId) {

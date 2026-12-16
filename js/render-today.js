@@ -9,6 +9,7 @@
 //   data-home-mode="kanji" -> Kanji books
 //   data-home-mode="goi"   -> Goi level picker
 //   data-home-streak="1"   -> streak sheet
+//   data-topic-study="id"  -> app.startTopic(id): study one of your topics
 // The daily goal is per device (localStorage `daily_goal`, default 30) and is
 // picked in the More sheet; taps there are handled by the capture listener
 // at the bottom of this file, like the theme picker in js/theme.js.
@@ -64,6 +65,18 @@ export function renderTodayCard(app, { meta, resume, practicedToday, streak }) {
     rows.push(row({ attr: 'data-home-resume="1"', dot: 'main', label: `Continue ${where}`, value: `${Math.max(resume.total - resume.currentIndex, 0)} left` }));
   }
   rows.push(row({ attr: 'data-home-mode="kanji"', dot: 'dim', label: 'New kanji', value: kanjiNew }));
+
+  // Your own topics (for example work words), so they are on Today and not
+  // only behind the Study tab. At most two, the ones with words.
+  const topicWords = app.selfStudyWords || [];
+  (app.selfStudyTopics || [])
+    .map(t => ({ t, n: topicWords.filter(w => w.topic_id === t.id).length }))
+    .filter(x => x.n > 0)
+    .slice(0, 2)
+    .forEach(({ t, n }) => rows.push(row({
+      attr: `data-topic-study="${escapeHtml(String(t.id))}"`, dot: 'main',
+      label: escapeHtml(t.topic_name || 'My topic'), value: `${n} words`,
+    })));
 
   // One main button: carry on with the open session, else reviews, else Goi.
   let startAttr, startLabel;

@@ -85,7 +85,7 @@ const FOCUS_ROTATION = [
   { key: 'kanji',  icon: '漢',  glyph: true,  name: 'Kanji Practice', sub: 'Textbook kanji by chapter', cta: 'Tap to open a kanji chapter' },
   { key: 'srs',    icon: '🔁', glyph: false, name: 'SRS Review',     sub: 'Spaced-repetition quiz',    cta: 'Tap to review what is due' },
   { key: 'group',  icon: '🏷️', glyph: false, name: 'Study by Group', sub: 'Curated word sets',         cta: 'Tap to pick a group' },
-  { key: 'self',   icon: '📝', glyph: false, name: 'Self Study',     sub: 'Your saved words',          cta: 'Tap to review your words' },
+  { key: 'self',   icon: '📝', glyph: false, name: 'My topics',      sub: 'Your own word lists',       cta: 'Tap to study your topics' },
   { key: 'anime',  icon: '🎬', glyph: false, name: 'Anime Reader',   sub: 'Subtitle dictionary',       cta: 'Tap to open the reader' },
   { key: 'script', icon: '📜', glyph: false, name: 'Script Reader',  sub: 'Your imports',              cta: 'Tap to open a script' },
 ];
