@@ -53,6 +53,7 @@ On 2026-04-26, an investigation traced "Auto sync: update files" commits in this
 | `css/themes.css` | Theme colour variables (Yoru, Matcha, Classic) + study-card styles |
 | `js/theme.js` | Theme picker: saves `app_theme`, sets `<html data-theme>`, handles `[data-theme-pick]` taps |
 | `js/render-today.js` | Today card at the top of Home (goal ring, streak, due rows, Start) and the Daily goal chips in the More sheet (`[data-goal-pick]`) |
+| `js/render-handtest.js` + `css/handtest.css` | Handwritten kanji test sheet (漢字テスト), opened from the Kanji word list: 15 read + 5 write items per test, answer key, Print / Save PDF. Lives in its own `#handtest-root` outside `#app`; saves nothing |
 | `data-manager.html` | Standalone admin tool (OAuth-gated, same Supabase backend) |
 
 **Target:** Keep each file under ~1,100 lines.

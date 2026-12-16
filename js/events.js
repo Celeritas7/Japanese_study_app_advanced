@@ -5,6 +5,7 @@ import { renderStorySearchResults } from './render-stories.js';
 import { DEFAULT_SRS_INTERVALS } from './config.js';
 import { setGroupStudied } from './data.js';
 import { goiStartLabel, goiTotal } from './render.js';
+import { openHandTest } from './render-handtest.js';
 
 // Helper: attach listeners to story search results (after surgical update)
 function attachStoryResultListeners(app) {
@@ -351,6 +352,7 @@ export function attachEventListeners(app) {
   // Kanji study start
   document.getElementById('startKanjiStudyAllBtn')?.addEventListener('click', () => app.startKanjiStudy(true));
   document.getElementById('startKanjiStudyBtn')?.addEventListener('click', () => app.startKanjiStudy(false));
+  document.getElementById('openHandTestBtn')?.addEventListener('click', () => openHandTest(app));
 
   // Kanji word limit input
   document.getElementById('kanjiWordLimitInput')?.addEventListener('input', (e) => {

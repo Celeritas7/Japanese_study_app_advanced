@@ -290,6 +290,11 @@ function renderKanjiWordList(app) {
         <button id="startKanjiStudyBtn" class="w-full py-2.5 bg-emerald-500 text-white rounded-xl font-bold hover:bg-emerald-600 transition-colors">
           ▶ Study ${displayCount} Words
         </button>
+
+        <!-- Handwritten test sheet (js/render-handtest.js): print, write by hand, check with the key -->
+        <button id="openHandTestBtn" class="w-full mt-2 py-2 bg-slate-700 text-slate-200 rounded-xl text-sm font-medium hover:bg-slate-600 transition-colors">
+          ✍ Handwritten test (print)
+        </button>
       </div>
       
       <!-- Word List -->
