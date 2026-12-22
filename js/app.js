@@ -37,7 +37,7 @@ import * as wordAlert from './handlers/word-alert.js';
 import * as addSentence from './handlers/add-sentence.js';
 import * as bulkLinker from './handlers/bulk-linker.js';
 import * as reviewQueue from './handlers/review-queue.js';
-import { rmInit, rmComplete } from './rmSession.js?v=37';
+import { rmInit, rmComplete, rmHubInit, rmHubCheck } from './rmSession.js?v=42';
 
 // Guest user ID for testing (matches your Google OAuth user ID)
 const GUEST_USER_ID = 'd469efb7-f9e1-4b49-8b14-75a42b4d22e0';
@@ -179,6 +179,7 @@ class JLPTStudyApp {
 
   async init() {
     rmInit();   // capture ?rm_task= before any navigation strips it
+    rmHubInit({ uid: () => this.isGuestMode ? null : this.user?.id });   // Akatsuki hub (second sign-in)
     this.render();
     const { data: { session } } = await this.supabase.auth.getSession();
     if (session) this.user = session.user;
@@ -190,11 +191,13 @@ class JLPTStudyApp {
       this.isGuestMode = false;
       if (event === 'SIGNED_IN') this.loadAllData();
       this.render();
+      rmHubCheck();
     });
 
     if (this.user) await this.loadAllData();
     this.loading = false;
     this.render();
+    rmHubCheck();   // after own state has loaded: shows the hub sign-in bar if needed
   }
 
   // Guest mode - skip login and use hardcoded user ID
@@ -204,6 +207,7 @@ class JLPTStudyApp {
     console.log('Entering guest mode with user ID:', GUEST_USER_ID);
     await this.loadAllData();
     this.render();
+    rmHubCheck();   // hides the bar in guest mode
   }
 
   async signInWithGoogle() {

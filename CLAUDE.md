@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **JLPT Vocabulary Master** — a mobile-first Japanese vocabulary study web app for JLPT N1-N3 preparation. Deployed on GitHub Pages with a Supabase (Postgres) backend. Live at `https://celeritas7.github.io/Japanese_study_app_advanced/`.
 
+Follow AKATSUKI.md for anything touching the hub.
+
 ## Development Server
 
 No build step — vanilla JS + Tailwind CDN. Run a local server to use ES modules:
@@ -54,6 +56,9 @@ On 2026-04-26, an investigation traced "Auto sync: update files" commits in this
 | `js/theme.js` | Theme picker: saves `app_theme`, sets `<html data-theme>`, handles `[data-theme-pick]` taps |
 | `js/render-today.js` | Today card at the top of Home (goal ring, streak, due rows, Start) and the Daily goal chips in the More sheet (`[data-goal-pick]`) |
 | `js/render-handtest.js` + `css/handtest.css` | Handwritten kanji test sheet (漢字テスト), opened from the Kanji word list: 15 read + 5 write items per test, answer key, Print / Save PDF. Lives in its own `#handtest-root` outside `#app`; saves nothing |
+| `js/rmSession.js` | Reports a finished session to Roadmap through the Akatsuki hub, and shows the hub sign-in bar when launched from Roadmap |
+| `js/hub-config.js`, `js/akatsuki-client.js`, `js/jlpt-adapter.js` | Akatsuki hub connection (second Supabase sign-in, `akatsuki_hub_auth`). The client and adapter are Akatsuki's files: don't edit them here |
+| `hub-login.html` | The only page that signs in to the hub |
 | `data-manager.html` | Standalone admin tool (OAuth-gated, same Supabase backend) |
 
 **Target:** Keep each file under ~1,100 lines.
