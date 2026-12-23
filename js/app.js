@@ -29,15 +29,15 @@ import { renderStoriesTab, renderStoryOverlay, renderStoryAlertForm } from './re
 import { renderRelationsTab, getWordGroupBadges, renderGroupBadges } from './render-relations.js';
 import { renderKanjiTab, renderSentencePanel, renderAddSentenceSheet, renderReviewQueue, extractKanjiStem, findWordInSentence, getCurrentStudyWord } from './render-kanji.js';
 import { renderHome, renderHomeHeader, renderStreakSheet } from './render-home.js';
-import { renderBottomNav, renderMoreSheet } from './render-nav.js';
-import { attachEventListeners } from './events.js';
+import { renderBottomNav, renderMoreSheet } from './render-nav.js?v=42';
+import { attachEventListeners } from './events.js?v=42';
 import * as storyOverlay from './handlers/story-overlay.js';
 import * as storyAlert from './handlers/story-alert.js';
 import * as wordAlert from './handlers/word-alert.js';
 import * as addSentence from './handlers/add-sentence.js';
 import * as bulkLinker from './handlers/bulk-linker.js';
 import * as reviewQueue from './handlers/review-queue.js';
-import { rmInit, rmComplete } from './rmSession.js?v=37';
+import { rmInit, rmComplete, rmHandshake, rmMinutes } from './rmSession.js?v=42';
 
 // Guest user ID for testing (matches your Google OAuth user ID)
 const GUEST_USER_ID = 'd469efb7-f9e1-4b49-8b14-75a42b4d22e0';
@@ -179,6 +179,7 @@ class JLPTStudyApp {
 
   async init() {
     rmInit();   // capture ?rm_task= before any navigation strips it
+    this._initHub();
     this.render();
     const { data: { session } } = await this.supabase.auth.getSession();
     if (session) this.user = session.user;
@@ -195,6 +196,66 @@ class JLPTStudyApp {
     if (this.user) await this.loadAllData();
     this.loading = false;
     this.render();
+  }
+
+  // ===== AKATSUKI HUB (Roadmap reporting) =====
+  // A second Supabase client, signed in to the hub project (wylxvmkcrexwfpjpbhyy)
+  // through hub-login.html. It is never window.sb. See js/jlpt-adapter.js.
+  _initHub() {
+    this.hubSignedIn = null;   // null = not checked yet
+    try {
+      if (!window.JlptHub || !window.Akatsuki) { console.warn('[hub] client scripts not loaded'); window.jlptHub = null; return; }
+      window.jlptHub = window.JlptHub(window.supabase, {
+        uid: () => (this.isGuestMode ? null : this.user?.id),
+        log: (...a) => console.log('[hub]', ...a),
+      });
+    } catch (e) {
+      console.warn('[hub] init failed', e);
+      window.jlptHub = null;
+      return;
+    }
+    this.refreshHubStatus();
+    // hub-login.html writes the session in another tab; pick it up when it lands.
+    window.addEventListener('storage', (e) => { if (e.key === 'akatsuki_hub_auth') this.refreshHubStatus(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.refreshHubStatus(); });
+  }
+
+  async refreshHubStatus() {
+    let on = false;
+    try { on = !!(window.jlptHub && await window.jlptHub.signedIn()); } catch { on = false; }
+    if (on !== this.hubSignedIn) {
+      this.hubSignedIn = on;
+      if (this.moreOpen) this.render();
+    }
+    return on;
+  }
+
+  // Called straight from the "Connect to Roadmap" click — jlptHub.login() opens
+  // the popup before any await, so the popup blocker allows it.
+  connectHub() {
+    if (!window.jlptHub) { showToast('Roadmap connection unavailable', 'error'); return; }
+    if (this.isGuestMode || !this.user) { showToast('Sign in with Google first (not guest mode)', 'error'); return; }
+    window.jlptHub.login().then(() => this.refreshHubStatus());
+  }
+
+  // A study session finished: report it to the hub, which ticks the Roadmap task.
+  // Falls back to the old direct RPC (rmComplete) only when the hub can't send it.
+  async _reportSession(feedback) {
+    const hs = rmHandshake();
+    if (!hs) return;   // not launched from Roadmap
+    const duration = rmMinutes(hs);
+    let r = null;
+    try {
+      r = window.jlptHub ? await window.jlptHub.sessionCompleted(hs, { duration, ...feedback }) : { skipped: 'hub client not loaded' };
+    } catch (e) {
+      r = { skipped: 'hub error: ' + (e?.message || e) };
+    }
+    if (r && r.skipped) {
+      console.warn('[hub] session.completed skipped (' + r.skipped + ') — falling back to rmComplete');
+      rmComplete({ durationMin: duration, feedback });
+      return;
+    }
+    console.log('[hub] session.completed', r);
   }
 
   // Guest mode - skip login and use hardcoded user ID
@@ -446,7 +507,7 @@ class JLPTStudyApp {
     if (key === 'similar' || key === 'stories') this.selectTab(key);
     else this.navigateFromHome(key);   // self / kanji / anime / script
   }
-  toggleMore() { this.moreOpen = !this.moreOpen; this.render(); }
+  toggleMore() { this.moreOpen = !this.moreOpen; this.render(); if (this.moreOpen) this.refreshHubStatus(); }
   closeMore()  { if (this.moreOpen) { this.moreOpen = false; this.render(); } }
 
   // Resume hero tap — restore the saved study session (Goi or Self Study;
@@ -1229,11 +1290,11 @@ class JLPTStudyApp {
     this._saveTodayPractice(this.studyWords);
     this._saveStudySessionToHistory(this.studyWords);
     this._saveStudySession();
-    rmComplete({ feedback: {
+    this._reportSession({
       words: this.studyWords.length,
       mode: this.studySubTab,          // 'goi' | 'kanji' | 'self_study'
       level: this.selectedLevel || null,
-    }});
+    });
     this.render();
   }
 
@@ -1506,12 +1567,12 @@ class JLPTStudyApp {
       this.srsView = 'results';
       this._saveTodayResults(this.srsAnswers);
       this._saveSRSSession(); // Keep session with results for the day
-      rmComplete({ feedback: {
-      words: this.srsWords.length,
-      correct: this.srsAnswers.filter(a => a.correct).length,
-      mode: 'srs',
-      testType: this.srsConfig.testType,
-    }});
+      this._reportSession({
+        words: this.srsWords.length,
+        correct: this.srsAnswers.filter(a => a.correct).length,
+        mode: 'srs',
+        testType: this.srsConfig.testType,
+      });
       this.render();
     }
   }
