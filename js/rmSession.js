@@ -72,6 +72,17 @@ export function rmIsLaunched() {
   return !!readHandshake();
 }
 
+// The saved handshake { task, day, ret, t0 } or null. Passed to
+// jlptHub.sessionCompleted() in js/app.js.
+export function rmHandshake() {
+  return readHandshake();
+}
+
+// Minutes since the app was launched from Roadmap (at least 1).
+export function rmMinutes(hs = readHandshake()) {
+  return hs?.t0 ? Math.max(1, Math.round((Date.now() - hs.t0) / 60000)) : 1;
+}
+
 // ─── the one call ─────────────────────────────────────────────────────
 // Call when a study session genuinely FINISHES — the results screen, not app
 // open and not partial progress. That honesty is the entire value of the

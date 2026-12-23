@@ -102,6 +102,11 @@ export function attachEventListeners(app) {
   document.querySelectorAll('[data-more-mode]').forEach(btn => {
     btn.addEventListener('click', () => app.navigateFromMore(btn.dataset.moreMode));
   });
+  // Connect to Roadmap: call straight from the click, so window.open in
+  // jlptHub.login() runs before any await (popup blockers allow it).
+  document.querySelectorAll('[data-hub-connect]').forEach(btn => {
+    btn.addEventListener('click', () => app.connectHub());
+  });
   document.querySelectorAll('[data-more-close]').forEach(el => {
     el.addEventListener('click', () => app.closeMore());
   });
