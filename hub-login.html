@@ -1,31 +1,122 @@
-<!doctype html>
-<meta charset="utf-8">
-<title>Sign in to Akatsuki</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<body style="margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 Outfit,system-ui,sans-serif;background:#0b0b0f;color:#f4f4f5">
-<main style="max-width:360px;padding:32px;text-align:center;display:flex;flex-direction:column;gap:16px">
-  <div style="font-size:2rem">🌑</div>
-  <h1 style="margin:0;font-size:1.25rem">Sign in to Akatsuki</h1>
-  <p id="msg" style="margin:0;color:#a1a1aa">Use the same Google account as your other apps.</p>
-  <button id="go" style="padding:12px 20px;border:0;border-radius:10px;background:#ef4444;color:#fff;font:inherit;font-weight:600;cursor:pointer">Continue with Google</button>
-</main>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="js/hub-config.js?v=42"></script>
-<script>
-  // The ONLY page with a hub client that reads the OAuth redirect. Same storageKey as
-  // jlpt-adapter.js, so the main pages pick the session up from localStorage.
-  const HUB_URL = window.AK_HUB_URL, HUB_ANON = window.AK_HUB_ANON;   // js/hub-config.js
-  const c = supabase.createClient(HUB_URL, HUB_ANON, { auth: { storageKey: 'akatsuki_hub_auth', persistSession: true, detectSessionInUrl: true } });
-  const msg = document.getElementById('msg'), go = document.getElementById('go');
-  async function done() {
-    const { data } = await c.auth.getSession();
-    if (!data.session) return false;
-    msg.textContent = 'Signed in as ' + (data.session.user.email || 'you') + '. You can close this window.';
-    go.style.display = 'none';
-    if (window.opener) setTimeout(() => window.close(), 800);
-    return true;
-  }
-  c.auth.onAuthStateChange(() => done());
-  done();
-  go.onclick = () => c.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
-</script>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connect to Roadmap</title>
+  <meta name="theme-color" content="#0e1126">
+  <!--
+    hub-login.html — signs in to the Akatsuki hub (project wylxvmkcrexwfpjpbhyy) and closes itself.
+
+    Rules (see the top of js/jlpt-adapter.js):
+      · This page has ONLY the hub client. It never creates this app's own client
+        (ulgrfumbwjovbjzjiems) and never touches window.sb.
+      · storageKey 'akatsuki_hub_auth' — the hub session's own slot in localStorage,
+        which the main app's hub client (js/jlpt-adapter.js) reads.
+      · detectSessionInUrl: false — the OAuth return is handled here by hand,
+        so no other page ever picks up a hub redirect.
+
+    Opened by jlptHub.login() from the "Connect to Roadmap" button in the More sheet.
+    The hub project's Auth settings must allow this page's URL as a redirect URL.
+  -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/hub-config.js?v=43"></script>
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+           background: #0e1126; color: #e2e8f0; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    .card { max-width: 340px; padding: 28px 24px; text-align: center; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    p { font-size: 14px; color: #94a3b8; line-height: 1.5; margin: 0 0 18px; }
+    button, a.btn { display: inline-block; padding: 12px 20px; border-radius: 12px; border: 0; font-size: 15px;
+                    font-weight: 600; background: #10b981; color: #fff; text-decoration: none; cursor: pointer; }
+    a.back { display: block; margin-top: 14px; font-size: 13px; color: #94a3b8; }
+    .err { color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 id="title">Connect to Roadmap</h1>
+    <p id="msg">Opening Google sign-in…</p>
+    <button id="go" type="button" hidden>Sign in with Google</button>
+    <a class="back" id="back" href="index.html" hidden>Back to the study app</a>
+  </div>
+
+  <script>
+  (async function () {
+    const HUB_URL = 'https://wylxvmkcrexwfpjpbhyy.supabase.co';
+    const $ = (id) => document.getElementById(id);
+    const say = (title, msg, isErr) => {
+      $('title').textContent = title;
+      $('msg').textContent = msg;
+      $('msg').className = isErr ? 'err' : '';
+    };
+
+    // The hub client — the only Supabase client on this page.
+    const hub = window.supabase.createClient(HUB_URL, window.AK_HUB_ANON, {
+      auth: {
+        storageKey: 'akatsuki_hub_auth',
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+        flowType: 'pkce'
+      }
+    });
+
+    const here = location.origin + location.pathname;
+
+    function done() {
+      say('Connected to Roadmap', 'Finished study sessions will now reach Roadmap. You can close this tab.');
+      $('go').hidden = true;
+      $('back').hidden = false;
+      history.replaceState(null, '', here);
+      // Works when the app opened this page; otherwise the message above stays.
+      setTimeout(() => { try { window.close(); } catch (e) {} }, 800);
+    }
+
+    async function signIn() {
+      say('Connect to Roadmap', 'Opening Google sign-in…');
+      const { error } = await hub.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: here } });
+      if (error) { say('Sign-in failed', error.message, true); $('go').hidden = false; }
+    }
+    $('go').addEventListener('click', signIn);
+
+    try {
+      const q = new URLSearchParams(location.search);
+      const h = new URLSearchParams(location.hash.slice(1));
+      const err = q.get('error_description') || h.get('error_description') || q.get('error') || h.get('error');
+
+      if (err) {
+        say('Sign-in failed', err, true);
+        $('go').hidden = false; $('back').hidden = false;
+        history.replaceState(null, '', here);
+        return;
+      }
+
+      // Returning from Google (PKCE): ?code=…
+      if (q.get('code')) {
+        const { error } = await hub.auth.exchangeCodeForSession(q.get('code'));
+        if (error) { say('Sign-in failed', error.message, true); $('go').hidden = false; $('back').hidden = false; history.replaceState(null, '', here); return; }
+        return done();
+      }
+
+      // Returning from Google (implicit fallback): #access_token=…
+      if (h.get('access_token') && h.get('refresh_token')) {
+        const { error } = await hub.auth.setSession({ access_token: h.get('access_token'), refresh_token: h.get('refresh_token') });
+        if (error) { say('Sign-in failed', error.message, true); $('go').hidden = false; $('back').hidden = false; history.replaceState(null, '', here); return; }
+        return done();
+      }
+
+      // Already signed in to the hub
+      const { data } = await hub.auth.getSession();
+      if (data.session) return done();
+
+      // First visit: go straight to Google
+      await signIn();
+    } catch (e) {
+      say('Sign-in failed', String(e && e.message || e), true);
+      $('go').hidden = false; $('back').hidden = false;
+    }
+  })();
+  </script>
+</body>
+</html>

@@ -75,14 +75,14 @@ export function rmHubInit({ uid } = {}) {
   if (window.jlptHub) return window.jlptHub;
   if (!window.JlptHub || !window.Akatsuki) { console.warn('[rmSession] jlpt-adapter.js / akatsuki-client.js not loaded'); return null; }
   if (!hubKeyOk()) { console.warn('[rmSession] AK_HUB_ANON not set — edit js/hub-config.js'); return null; }
-  window.jlptHub = window.JlptHub(window.supabase, {
+  try { window.jlptHub = window.JlptHub(window.supabase, {
     hubAnonKey: window.AK_HUB_ANON,
     // The adapter only asks "is a real user signed in?". It treats the admin UUID as guest, but
     // that UUID is also the owner's real sign-in (guest mode borrows it), so never pass the id
     // itself. uidFn() is already null in guest mode.
     uid: () => (uidFn() ? 'signed-in' : null),
     log: (...a) => console.debug('[ak]', ...a),
-  });
+  }); } catch (e) { console.warn('[rmSession] hub setup failed', e); return null; }
   return window.jlptHub;
 }
 
@@ -109,10 +109,10 @@ export function showHubSignIn() {
   bar.style.bottom = 'calc(76px + env(safe-area-inset-bottom))';
   const txt = document.createElement('span');
   txt.className = 'flex-1 min-w-0';
-  txt.textContent = 'Sign in to Akatsuki so this session reaches Roadmap';
+  txt.textContent = 'Connect to Roadmap so this session ticks your task';
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.textContent = 'Sign in';
+  btn.textContent = 'Connect';
   btn.className = 'flex-none min-h-[44px] px-4 rounded-lg bg-emerald-700 text-white font-semibold';
   const x = document.createElement('button');
   x.type = 'button';
@@ -124,7 +124,7 @@ export function showHubSignIn() {
     btn.disabled = true; btn.textContent = 'Waiting…';
     window.jlptHub.login().then((ok) => {
       if (ok) { hideHubSignIn(); sendPending(); }
-      else { btn.disabled = false; btn.textContent = 'Sign in'; }
+      else { btn.disabled = false; btn.textContent = 'Connect'; }
     });
   };
   x.onclick = hideHubSignIn;

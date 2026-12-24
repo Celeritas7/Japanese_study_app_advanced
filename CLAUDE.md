@@ -56,10 +56,11 @@ On 2026-04-26, an investigation traced "Auto sync: update files" commits in this
 | `js/theme.js` | Theme picker: saves `app_theme`, sets `<html data-theme>`, handles `[data-theme-pick]` taps |
 | `js/render-today.js` | Today card at the top of Home (goal ring, streak, due rows, Start) and the Daily goal chips in the More sheet (`[data-goal-pick]`) |
 | `js/render-handtest.js` + `css/handtest.css` | Handwritten kanji test sheet (漢字テスト), opened from the Kanji word list: 15 read + 5 write items per test, answer key, Print / Save PDF. Lives in its own `#handtest-root` outside `#app`; saves nothing |
-| `js/rmSession.js` | Reports a finished session to Roadmap through the Akatsuki hub, and shows the hub sign-in bar when launched from Roadmap |
-| `js/hub-config.js`, `js/akatsuki-client.js`, `js/jlpt-adapter.js` | Akatsuki hub connection (second Supabase sign-in, `akatsuki_hub_auth`). The client and adapter are Akatsuki's files: don't edit them here |
-| `hub-login.html` | The only page that signs in to the hub |
 | `data-manager.html` | Standalone admin tool (OAuth-gated, same Supabase backend) |
+| `js/rmSession.js` | Roadmap handshake: saves `?rm_task` / `?rm_day` (sessionStorage `rm-handshake`); `rmComplete()` reports a finished session through the hub, keeps it until the hub sign-in if needed, and shows the sign-in bar |
+| `js/akatsuki-client.js` + `js/jlpt-adapter.js` | Copied from Celeritas7/Akatsuki (main). Second Supabase client for the hub project `wylxvmkcrexwfpjpbhyy` — never `window.sb`. `jlptHub.sessionCompleted()` reports finished sessions so Roadmap ticks the task |
+| `js/hub-config.js` | Sets `window.AK_HUB_ANON` (hub publishable key) |
+| `hub-login.html` | Hub-only page: Google sign-in to the hub project, then closes. Opened by "Connect to Roadmap" in the More sheet |
 
 **Target:** Keep each file under ~1,100 lines.
 
@@ -95,6 +96,8 @@ The app writes the following keys (all under the page origin):
 | `app_theme` | `js/theme.js`, read early in `index.html` | Chosen theme (`yoru` default, `matcha`, `classic`), per device |
 | `daily_goal` | `js/render-today.js` | Words per day for the Today ring (20, 30 default, 50), per device |
 | `dm_state`, `dm_drafts` | `data-manager.html` | Admin tool: tab/filter persistence and form draft auto-save |
+| `akatsuki_hub_auth` | `hub-login.html`, `js/jlpt-adapter.js` | Hub (Roadmap) sign-in session, separate from this app's own Supabase session |
+| `akatsuki_outbox_jlpt` | `js/akatsuki-client.js` | Hub publishes queued while offline |
 
 Note: `relationsHideStudied` is a runtime UI toggle on the app instance, not a persisted key.
 
