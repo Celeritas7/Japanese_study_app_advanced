@@ -62,9 +62,9 @@ export function rmIsLaunched() {
 
 // ─── Akatsuki hub (second sign-in) ────────────────────────────────────
 // rmHubInit: once, at the top of init(). Creates window.jlptHub (never window.sb).
-// rmHubCheck: after the own state has loaded, on SIGNED_IN, and on guest entry.
+// rmHubCheck: after the own state has loaded and on SIGNED_IN.
 //   Shows the sign-in bar only when launched from Roadmap, signed in to the own
-//   project, not guest, and not yet signed in to the hub. Sends a pending
+//   project and not yet signed in to the hub. Sends a pending
 //   completion if the hub session is already there.
 
 let uidFn = () => null;
@@ -78,8 +78,7 @@ export function rmHubInit({ uid } = {}) {
   try { window.jlptHub = window.JlptHub(window.supabase, {
     hubAnonKey: window.AK_HUB_ANON,
     // The adapter only asks "is a real user signed in?". It treats the admin UUID as guest, but
-    // that UUID is also the owner's real sign-in (guest mode borrows it), so never pass the id
-    // itself. uidFn() is already null in guest mode.
+    // that UUID is also the owner's real sign-in, so never pass the id itself.
     uid: () => (uidFn() ? 'signed-in' : null),
     log: (...a) => console.debug('[ak]', ...a),
   }); } catch (e) { console.warn('[rmSession] hub setup failed', e); return null; }

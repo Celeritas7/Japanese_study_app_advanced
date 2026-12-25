@@ -48,7 +48,6 @@ function attachStoryResultListeners(app) {
 export function attachEventListeners(app) {
   // ===== AUTH =====
   document.getElementById('loginBtn')?.addEventListener('click', () => app.signInWithGoogle());
-  document.getElementById('guestModeBtn')?.addEventListener('click', () => app.enterGuestMode());
   document.getElementById('signOutBtn')?.addEventListener('click', () => app.signOut());
 
   // ===== MAIN TABS =====

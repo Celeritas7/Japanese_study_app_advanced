@@ -170,22 +170,6 @@ export function renderLogin() {
             </svg>
             <span class="font-medium text-gray-700">Continue with Google</span>
           </button>
-          
-          <div class="relative my-4">
-            <div class="absolute inset-0 flex items-center">
-              <div class="w-full border-t border-slate-300"></div>
-            </div>
-            <div class="relative flex justify-center text-sm">
-              <span class="px-2 bg-white text-slate-500">or</span>
-            </div>
-          </div>
-          
-          <button id="guestModeBtn" class="w-full flex items-center justify-center gap-3 px-4 py-3 bg-slate-100 border-2 border-slate-200 rounded-xl hover:bg-slate-200 transition-all">
-            <svg class="w-5 h-5 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>
-            </svg>
-            <span class="font-medium text-slate-700">Continue as Guest</span>
-          </button>
         </div>
       </div>
     </div>
@@ -193,14 +177,12 @@ export function renderLogin() {
 }
 
 export function renderHeader(app) {
-  const modeLabel = app.isGuestMode ? ' • Guest Mode' : '';
   const authDot = app.user 
     ? `<span class="text-emerald-400 text-[10px]">● ${app.user.email?.split('@')[0] || 'logged in'}</span>` 
     : '<span class="text-red-400 text-[10px]">● not logged in</span>';
   
-  // Admin: show for known admin user ID OR guest mode (same person)
   const ADMIN_ID = 'd469efb7-f9e1-4b49-8b14-75a42b4d22e0';
-  const isAdmin = app.user?.id === ADMIN_ID || app.isGuestMode;
+  const isAdmin = app.user?.id === ADMIN_ID;
   
   return `
     <header class="bg-slate-800 px-4 py-3 flex items-center justify-between">
@@ -210,7 +192,7 @@ export function renderHeader(app) {
         </div>
         <div>
           <h1 class="text-white font-bold">JLPT Vocabulary</h1>
-          <p class="text-slate-400 text-xs">${app.vocabulary.length} words${app.syncing ? ' • Syncing...' : ''}${modeLabel} ${authDot}</p>
+          <p class="text-slate-400 text-xs">${app.vocabulary.length} words${app.syncing ? ' • Syncing...' : ''} ${authDot}</p>
         </div>
       </div>
       <div class="flex items-center gap-2">
@@ -222,7 +204,7 @@ export function renderHeader(app) {
             </svg>
           </a>
         ` : ''}
-        <button id="signOutBtn" class="text-slate-400 hover:text-white p-2" title="${app.isGuestMode ? 'Exit Guest Mode' : 'Sign Out'}">
+        <button id="signOutBtn" class="text-slate-400 hover:text-white p-2" title="Sign Out">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
           </svg>
@@ -619,7 +601,7 @@ export function renderFlashcard(app) {
   // ADMIN_ID constant is duplicated locally per the existing renderHeader
   // pattern (consolidation into config.js is tracked tech debt, not in scope).
   const ADMIN_ID = 'd469efb7-f9e1-4b49-8b14-75a42b4d22e0';
-  const isAdmin = app.user?.id === ADMIN_ID || app.isGuestMode;
+  const isAdmin = app.user?.id === ADMIN_ID;
 
   // Phase 2 — Sentence carousel. When the word has ≥1 linked sentence, the
   // yellow box pages through them via app.sentenceCarouselIdx. This re-derives
