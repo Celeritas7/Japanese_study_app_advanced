@@ -260,7 +260,7 @@ function _homeMainHeader(app) {
   } catch { /* leave at 0 */ }
 
   const ADMIN_ID = 'd469efb7-f9e1-4b49-8b14-75a42b4d22e0';
-  const isAdmin = app.user?.id === ADMIN_ID || app.isGuestMode;
+  const isAdmin = app.user?.id === ADMIN_ID;
 
   const streak = computeStreak(app.dailyActivity);
 
@@ -291,7 +291,7 @@ function _homeMainHeader(app) {
             </svg>
           </a>
         ` : ''}
-        <button id="signOutBtn" class="home-header__signout" title="${app.isGuestMode ? 'Exit Guest Mode' : 'Sign Out'}">
+        <button id="signOutBtn" class="home-header__signout" title="Sign Out">
           <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
           </svg>

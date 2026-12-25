@@ -188,15 +188,14 @@ MCQ options are generated in priority order: homophones → shared kanji → sem
 
 ## Authentication & Admin
 
-- Google OAuth via Supabase, plus a guest mode that uses the admin UUID for local testing — both flows produce the same effective user.
-- **Admin user ID**: `d469efb7-f9e1-4b49-8b14-75a42b4d22e0` (mangaonkaraniket@gmail.com). The constant is **duplicated in three files**, keep them in sync:
-  - `js/app.js` — `GUEST_USER_ID`
-  - `js/render.js` — `ADMIN_ID` (gates the ⚙️ gear icon via `isAdmin = app.user?.id === ADMIN_ID || app.isGuestMode`)
+- Google OAuth via Supabase is the only way in. Guest mode was removed (it borrowed the admin UUID without signing in, and only worked because some tables allowed anyone to write).
+- **Admin user ID**: `d469efb7-f9e1-4b49-8b14-75a42b4d22e0` (mangaonkaraniket@gmail.com). The constant is **duplicated**, keep the copies in sync:
+  - `js/render.js`, `js/render-home.js` and `js/kanji-stories.js` — `ADMIN_ID` (gates the ⚙️ gear icon via `isAdmin = app.user?.id === ADMIN_ID`)
   - `data-manager.html` — `ADMIN_USER_ID` (gates the entire admin tool)
 - Admin-only features: the gear icon in the main app header, and full access to `data-manager.html` (non-admin accounts hit an "Access Denied" screen).
 - See "Data Manager" below for tool details.
 
-**Tech debt:** The admin UUID is duplicated under three different constant names (`GUEST_USER_ID`, `ADMIN_ID`, `ADMIN_USER_ID`) across three files. This should be consolidated into a single export in `config.js` (e.g., `ADMIN_USER_ID`) and imported where needed. Until then, rotating the UUID requires editing all three locations. — Tracked as tech debt, not blocking.
+**Tech debt:** The admin UUID is duplicated under two constant names (`ADMIN_ID`, `ADMIN_USER_ID`) across several files. This should be consolidated into a single export in `config.js` (e.g., `ADMIN_USER_ID`) and imported where needed. Until then, rotating the UUID requires editing every copy. — Tracked as tech debt, not blocking.
 
 ## Data Manager (`data-manager.html`)
 

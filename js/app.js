@@ -29,18 +29,15 @@ import { renderStoriesTab, renderStoryOverlay, renderStoryAlertForm } from './re
 import { renderRelationsTab, getWordGroupBadges, renderGroupBadges } from './render-relations.js';
 import { renderKanjiTab, renderSentencePanel, renderAddSentenceSheet, renderReviewQueue, extractKanjiStem, findWordInSentence, getCurrentStudyWord } from './render-kanji.js';
 import { renderHome, renderHomeHeader, renderStreakSheet } from './render-home.js';
-import { renderBottomNav, renderMoreSheet } from './render-nav.js?v=43';
-import { attachEventListeners } from './events.js?v=43';
+import { renderBottomNav, renderMoreSheet } from './render-nav.js?v=44';
+import { attachEventListeners } from './events.js?v=44';
 import * as storyOverlay from './handlers/story-overlay.js';
 import * as storyAlert from './handlers/story-alert.js';
 import * as wordAlert from './handlers/word-alert.js';
 import * as addSentence from './handlers/add-sentence.js';
 import * as bulkLinker from './handlers/bulk-linker.js';
 import * as reviewQueue from './handlers/review-queue.js';
-import { rmInit, rmComplete, rmHubInit, rmHubCheck } from './rmSession.js?v=43';
-
-// Guest user ID for testing (matches your Google OAuth user ID)
-const GUEST_USER_ID = 'd469efb7-f9e1-4b49-8b14-75a42b4d22e0';
+import { rmInit, rmComplete, rmHubInit, rmHubCheck } from './rmSession.js?v=44';
 
 class JLPTStudyApp {
   constructor() {
@@ -48,7 +45,6 @@ class JLPTStudyApp {
     window.sb = this.supabase;
 
     this.user = null;
-    this.isGuestMode = false;
     this.loading = true;
     this.syncing = false;
 
@@ -188,7 +184,6 @@ class JLPTStudyApp {
       // Skip INITIAL_SESSION to avoid double-load
       if (event === 'INITIAL_SESSION') return;
       this.user = session?.user || null;
-      this.isGuestMode = false;
       if (event === 'SIGNED_IN') this.loadAllData();
       this.render();
       rmHubCheck();
@@ -205,7 +200,7 @@ class JLPTStudyApp {
   // through hub-login.html. It is never window.sb. See js/jlpt-adapter.js.
   _initHub() {
     this.hubSignedIn = null;   // null = not checked yet
-    if (!rmHubInit({ uid: () => (this.isGuestMode ? null : this.user?.id) })) return;
+    if (!rmHubInit({ uid: () => this.user?.id })) return;
     this.refreshHubStatus();
     // hub-login.html writes the session in another tab; pick it up when it lands.
     window.addEventListener('storage', (e) => { if (e.key === 'akatsuki_hub_auth') this.refreshHubStatus(); });
@@ -227,18 +222,8 @@ class JLPTStudyApp {
   // the popup before any await, so the popup blocker allows it.
   connectHub() {
     if (!window.jlptHub) { showToast('Roadmap connection unavailable', 'error'); return; }
-    if (this.isGuestMode || !this.user) { showToast('Sign in with Google first (not guest mode)', 'error'); return; }
+    if (!this.user) { showToast('Sign in with Google first', 'error'); return; }
     window.jlptHub.login().then(() => this.refreshHubStatus());
-  }
-
-  // Guest mode - skip login and use hardcoded user ID
-  async enterGuestMode() {
-    this.isGuestMode = true;
-    this.user = { id: GUEST_USER_ID, email: 'guest@example.com' };
-    console.log('Entering guest mode with user ID:', GUEST_USER_ID);
-    await this.loadAllData();
-    this.render();
-    rmHubCheck();   // hides the bar in guest mode
   }
 
   async signInWithGoogle() {
@@ -250,13 +235,6 @@ class JLPTStudyApp {
   }
 
   async signOut() {
-    if (this.isGuestMode) {
-      this.isGuestMode = false;
-      this.user = null;
-      this.markings = {};
-      this.render();
-      return;
-    }
     await this.supabase.auth.signOut();
     this.user = null;
     this.currentTab = 'study';
