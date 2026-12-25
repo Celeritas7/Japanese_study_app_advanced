@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **JLPT Vocabulary Master** — a mobile-first Japanese vocabulary study web app for JLPT N1-N3 preparation. Deployed on GitHub Pages with a Supabase (Postgres) backend. Live at `https://celeritas7.github.io/Japanese_study_app_advanced/`.
 
+Follow AKATSUKI.md for anything touching the hub.
+
 ## Development Server
 
 No build step — vanilla JS + Tailwind CDN. Run a local server to use ES modules:
@@ -55,7 +57,7 @@ On 2026-04-26, an investigation traced "Auto sync: update files" commits in this
 | `js/render-today.js` | Today card at the top of Home (goal ring, streak, due rows, Start) and the Daily goal chips in the More sheet (`[data-goal-pick]`) |
 | `js/render-handtest.js` + `css/handtest.css` | Handwritten kanji test sheet (漢字テスト), opened from the Kanji word list: 15 read + 5 write items per test, answer key, Print / Save PDF. Lives in its own `#handtest-root` outside `#app`; saves nothing |
 | `data-manager.html` | Standalone admin tool (OAuth-gated, same Supabase backend) |
-| `js/rmSession.js` | Roadmap handshake: saves `?rm_task` / `?rm_day` (sessionStorage `rm-handshake`); `rmComplete()` is now only a fallback |
+| `js/rmSession.js` | Roadmap handshake: saves `?rm_task` / `?rm_day` (sessionStorage `rm-handshake`); `rmComplete()` reports a finished session through the hub, keeps it until the hub sign-in if needed, and shows the sign-in bar |
 | `js/akatsuki-client.js` + `js/jlpt-adapter.js` | Copied from Celeritas7/Akatsuki (main). Second Supabase client for the hub project `wylxvmkcrexwfpjpbhyy` — never `window.sb`. `jlptHub.sessionCompleted()` reports finished sessions so Roadmap ticks the task |
 | `js/hub-config.js` | Sets `window.AK_HUB_ANON` (hub publishable key) |
 | `hub-login.html` | Hub-only page: Google sign-in to the hub project, then closes. Opened by "Connect to Roadmap" in the More sheet |

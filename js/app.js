@@ -29,15 +29,15 @@ import { renderStoriesTab, renderStoryOverlay, renderStoryAlertForm } from './re
 import { renderRelationsTab, getWordGroupBadges, renderGroupBadges } from './render-relations.js';
 import { renderKanjiTab, renderSentencePanel, renderAddSentenceSheet, renderReviewQueue, extractKanjiStem, findWordInSentence, getCurrentStudyWord } from './render-kanji.js';
 import { renderHome, renderHomeHeader, renderStreakSheet } from './render-home.js';
-import { renderBottomNav, renderMoreSheet } from './render-nav.js?v=42';
-import { attachEventListeners } from './events.js?v=42';
+import { renderBottomNav, renderMoreSheet } from './render-nav.js?v=43';
+import { attachEventListeners } from './events.js?v=43';
 import * as storyOverlay from './handlers/story-overlay.js';
 import * as storyAlert from './handlers/story-alert.js';
 import * as wordAlert from './handlers/word-alert.js';
 import * as addSentence from './handlers/add-sentence.js';
 import * as bulkLinker from './handlers/bulk-linker.js';
 import * as reviewQueue from './handlers/review-queue.js';
-import { rmInit, rmComplete, rmHandshake, rmMinutes } from './rmSession.js?v=42';
+import { rmInit, rmComplete, rmHubInit, rmHubCheck } from './rmSession.js?v=43';
 
 // Guest user ID for testing (matches your Google OAuth user ID)
 const GUEST_USER_ID = 'd469efb7-f9e1-4b49-8b14-75a42b4d22e0';
@@ -191,11 +191,13 @@ class JLPTStudyApp {
       this.isGuestMode = false;
       if (event === 'SIGNED_IN') this.loadAllData();
       this.render();
+      rmHubCheck();
     });
 
     if (this.user) await this.loadAllData();
     this.loading = false;
     this.render();
+    rmHubCheck();   // shows the sign-in bar if launched from Roadmap and not connected
   }
 
   // ===== AKATSUKI HUB (Roadmap reporting) =====
@@ -203,17 +205,7 @@ class JLPTStudyApp {
   // through hub-login.html. It is never window.sb. See js/jlpt-adapter.js.
   _initHub() {
     this.hubSignedIn = null;   // null = not checked yet
-    try {
-      if (!window.JlptHub || !window.Akatsuki) { console.warn('[hub] client scripts not loaded'); window.jlptHub = null; return; }
-      window.jlptHub = window.JlptHub(window.supabase, {
-        uid: () => (this.isGuestMode ? null : this.user?.id),
-        log: (...a) => console.log('[hub]', ...a),
-      });
-    } catch (e) {
-      console.warn('[hub] init failed', e);
-      window.jlptHub = null;
-      return;
-    }
+    if (!rmHubInit({ uid: () => (this.isGuestMode ? null : this.user?.id) })) return;
     this.refreshHubStatus();
     // hub-login.html writes the session in another tab; pick it up when it lands.
     window.addEventListener('storage', (e) => { if (e.key === 'akatsuki_hub_auth') this.refreshHubStatus(); });
@@ -225,6 +217,7 @@ class JLPTStudyApp {
     try { on = !!(window.jlptHub && await window.jlptHub.signedIn()); } catch { on = false; }
     if (on !== this.hubSignedIn) {
       this.hubSignedIn = on;
+      if (on) rmHubCheck();   // sends a session finished before this sign-in
       if (this.moreOpen) this.render();
     }
     return on;
@@ -238,26 +231,6 @@ class JLPTStudyApp {
     window.jlptHub.login().then(() => this.refreshHubStatus());
   }
 
-  // A study session finished: report it to the hub, which ticks the Roadmap task.
-  // Falls back to the old direct RPC (rmComplete) only when the hub can't send it.
-  async _reportSession(feedback) {
-    const hs = rmHandshake();
-    if (!hs) return;   // not launched from Roadmap
-    const duration = rmMinutes(hs);
-    let r = null;
-    try {
-      r = window.jlptHub ? await window.jlptHub.sessionCompleted(hs, { duration, ...feedback }) : { skipped: 'hub client not loaded' };
-    } catch (e) {
-      r = { skipped: 'hub error: ' + (e?.message || e) };
-    }
-    if (r && r.skipped) {
-      console.warn('[hub] session.completed skipped (' + r.skipped + ') — falling back to rmComplete');
-      rmComplete({ durationMin: duration, feedback });
-      return;
-    }
-    console.log('[hub] session.completed', r);
-  }
-
   // Guest mode - skip login and use hardcoded user ID
   async enterGuestMode() {
     this.isGuestMode = true;
@@ -265,6 +238,7 @@ class JLPTStudyApp {
     console.log('Entering guest mode with user ID:', GUEST_USER_ID);
     await this.loadAllData();
     this.render();
+    rmHubCheck();   // hides the bar in guest mode
   }
 
   async signInWithGoogle() {
@@ -1290,11 +1264,11 @@ class JLPTStudyApp {
     this._saveTodayPractice(this.studyWords);
     this._saveStudySessionToHistory(this.studyWords);
     this._saveStudySession();
-    this._reportSession({
+    rmComplete({ feedback: {
       words: this.studyWords.length,
       mode: this.studySubTab,          // 'goi' | 'kanji' | 'self_study'
       level: this.selectedLevel || null,
-    });
+    } });
     this.render();
   }
 
@@ -1567,12 +1541,12 @@ class JLPTStudyApp {
       this.srsView = 'results';
       this._saveTodayResults(this.srsAnswers);
       this._saveSRSSession(); // Keep session with results for the day
-      this._reportSession({
+      rmComplete({ feedback: {
         words: this.srsWords.length,
         correct: this.srsAnswers.filter(a => a.correct).length,
         mode: 'srs',
         testType: this.srsConfig.testType,
-      });
+      } });
       this.render();
     }
   }
